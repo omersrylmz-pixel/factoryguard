@@ -1064,30 +1064,30 @@ export default function DashboardPage() {
                   className="rounded-md border border-transparent p-1 transition hover:border-white/[0.08] hover:bg-[#18181B]/50"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-[#1C2434]">{pillar.label}</span>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-mono font-bold text-[#1C2434] tabular-nums">
-                        %{pillar.pct}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={pillar.disabled}
-                        onClick={pillar.onAction}
-                        className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition disabled:cursor-default disabled:opacity-50 ${
-                          pillar.disabled
-                            ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400"
-                            : "border-white/[0.14] bg-[#18181B] text-zinc-200 hover:border-blue-500 hover:bg-blue-600 hover:text-white"
-                        }`}
-                      >
-                        {pillar.actionLabel}
-                      </button>
-                    </div>
+                    <span className="font-medium text-[#1C2434]">{pillar.label}</span>
+                    <span className="shrink-0 font-mono font-bold text-[#1C2434] tabular-nums">
+                      %{pillar.pct}
+                    </span>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-[#18181B]">
-                    <div
-                      className={`h-full rounded-full bg-gradient-to-r ${pillar.color} transition-all duration-300`}
-                      style={{ width: `${Math.max(6, pillar.pct)}%` }}
-                    />
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-[#18181B]">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${pillar.color} transition-all duration-300`}
+                        style={{ width: `${Math.max(6, pillar.pct)}%` }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={pillar.disabled}
+                      onClick={pillar.onAction}
+                      className={`shrink-0 cursor-pointer rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition disabled:cursor-default disabled:opacity-50 ${
+                        pillar.disabled
+                          ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400"
+                          : "border-white/[0.14] bg-[#18181B] text-zinc-200 hover:border-blue-500 hover:bg-blue-600 hover:text-white"
+                      }`}
+                    >
+                      {pillar.actionLabel}
+                    </button>
                   </div>
                 </div>
               ))}
