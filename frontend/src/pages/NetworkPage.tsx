@@ -14,7 +14,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { DeviceHardwareThumb, vendorAccentColor } from "../components/deviceVisuals";
 import {
   ASSET_TYPE_LABEL,
@@ -357,9 +357,10 @@ export default function NetworkPage() {
   const isDark = theme === "dark";
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [siteId, setSiteId] = useState("");
-  const [protocolFilter, setProtocolFilter] = useState("");
+  const [protocolFilter, setProtocolFilter] = useState(searchParams.get("protocol") ?? "");
   const [searchTerm, setSearchTerm] = useState("");
   const [showEdgeLabels, setShowEdgeLabels] = useState(true);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("purdue");

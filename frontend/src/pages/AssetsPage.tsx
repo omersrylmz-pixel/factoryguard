@@ -53,11 +53,11 @@ export default function AssetsPage() {
   const [q, setQ] = useState(searchParams.get("q") ?? "");
   const [ip, setIp] = useState("");
   const [mac, setMac] = useState("");
-  const [assetType, setAssetType] = useState("");
-  const [vendor, setVendor] = useState("");
-  const [zoneId, setZoneId] = useState("");
+  const [assetType, setAssetType] = useState(searchParams.get("asset_type") ?? "");
+  const [vendor, setVendor] = useState(searchParams.get("vendor") ?? "");
+  const [zoneId, setZoneId] = useState(searchParams.get("zone_id") ?? "");
   const [criticality, setCriticality] = useState("");
-  const [verified, setVerified] = useState("");
+  const [verified, setVerified] = useState(searchParams.get("verified") ?? "");
   const [showFilters, setShowFilters] = useState(false);
 
   const sitesQuery = useQuery({
