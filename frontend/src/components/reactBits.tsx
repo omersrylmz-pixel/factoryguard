@@ -1,5 +1,4 @@
 import gsap from "gsap";
-import Lenis from "lenis";
 import {
   useEffect,
   useRef,
@@ -249,33 +248,11 @@ export function InteractiveDotGrid({
 }
 
 /**
- * Lenis Smooth Scroll Hook:
- * `<main>` kaydırma kapsayıcısına Lenis pürüzsüz kaydırma davranışını bağlar.
+ * Native Scroll Hook:
+ * Lenis sanal scroll önbelleğinin dinamik yüklenen tablolarda (Ayarlar, Sensörler vb.)
+ * sayfa sonuna inmeyi engellemesi ve scrollbar imleciyle çakışıp yukarı atması nedeniyle
+ * doğrudan tarayıcının doğal, gecikmesiz (native) kaydırma motorunu kullanır.
  */
-export function useLenisSmoothScroll(wrapperRef: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const wrapper = wrapperRef.current;
-    if (!wrapper) return;
-    const content = wrapper.firstElementChild as HTMLElement | null;
-    if (!content) return;
-
-    const lenis = new Lenis({
-      wrapper,
-      content,
-      lerp: 0.14,
-      smoothWheel: true,
-    });
-
-    let rafId = 0;
-    function raf(time: number) {
-      lenis.raf(time);
-      rafId = window.requestAnimationFrame(raf);
-    }
-    rafId = window.requestAnimationFrame(raf);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      lenis.destroy();
-    };
-  }, [wrapperRef]);
+export function useLenisSmoothScroll(_wrapperRef: RefObject<HTMLElement | null>) {
+  // Doğal tarayıcı kaydırması (native scroll) kullanılır; sanal scroll müdahalesi yapılmaz.
 }
