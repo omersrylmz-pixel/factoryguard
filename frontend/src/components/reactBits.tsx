@@ -69,7 +69,7 @@ export function SpotlightCard({
           background: `radial-gradient(380px circle at ${pos.x}px ${pos.y}px, ${SPOTLIGHT_COLORS[tone]}, transparent 75%)`,
         }}
       />
-      <div className="relative z-10 h-full">{children}</div>
+      {children}
     </div>
   );
 }

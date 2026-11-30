@@ -29,14 +29,15 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[#F1F5F9] p-4 dark:bg-[#0B0F19]">
-      <InteractiveDotGrid dotColor="rgba(56, 189, 248, 0.16)" />
+    <div className="relative flex min-h-screen items-center justify-center bg-[#F4F4F5] p-4 dark:bg-[#09090B]">
+      <InteractiveDotGrid dotColor="rgba(56, 189, 248, 0.14)" />
       <SpotlightCard
         tone="teal"
-        className="relative z-10 grid w-full max-w-4xl grid-cols-1 overflow-hidden rounded-[10px] border border-[#CBD5E1] bg-white shadow-[0px_20px_45px_-10px_rgba(15,23,42,0.22)] md:grid-cols-12 dark:border-[#1E293B] dark:bg-[#111827] dark:shadow-[0px_24px_60px_rgba(0,0,0,0.65)]"
+        className="relative z-10 w-full max-w-4xl overflow-hidden rounded-md border border-zinc-200 bg-white shadow-[0px_20px_45px_-10px_rgba(0,0,0,0.18)] dark:border-white/[0.08] dark:bg-[#111113] dark:shadow-[0px_24px_60px_rgba(0,0,0,0.75)]"
       >
+        <div className="relative z-10 grid w-full grid-cols-1 md:grid-cols-12">
         {/* Sol: Endüstriyel Komuta Marka Paneli */}
-        <div className="relative flex flex-col justify-between overflow-hidden border-b border-[#1E293B] bg-[#070B14] p-8 text-white md:col-span-6 md:border-r md:border-b-0">
+        <div className="relative flex flex-col justify-between overflow-hidden border-b border-white/[0.08] bg-[#09090B] p-8 text-white md:col-span-6 md:border-r md:border-b-0">
           <InteractiveDotGrid dotColor="rgba(56, 189, 248, 0.14)" />
           <div className="relative z-10">
             <div className="flex items-center gap-3">
@@ -174,6 +175,7 @@ export default function LoginPage() {
               </button>
             </div>
           </form>
+        </div>
         </div>
       </SpotlightCard>
     </div>
