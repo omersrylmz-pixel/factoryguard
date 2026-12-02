@@ -178,7 +178,7 @@ export default function AppLayout() {
       <aside
         className={`${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
-        } fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-white/[0.08] bg-[#09090B] text-zinc-300 transition-transform duration-200 lg:static lg:translate-x-0`}
+        } fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-white/[0.08] bg-[#09090B] text-zinc-300 transition-transform duration-200 lg:static lg:translate-x-0 print:hidden`}
       >
         {/* Marka Başlığı */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
@@ -297,7 +297,7 @@ export default function AppLayout() {
       >
         <div className="flex min-h-full flex-col">
         {/* Keskin Endüstriyel Üst Başlık Çubuğu (Topbar) */}
-        <header className="sticky top-0 z-30 flex h-13 w-full items-center justify-between gap-4 border-b border-zinc-200 bg-white px-5 dark:border-white/[0.08] dark:bg-[#111113]">
+        <header className="sticky top-0 z-30 flex h-13 w-full items-center justify-between gap-4 border-b border-zinc-200 bg-white px-5 dark:border-white/[0.08] dark:bg-[#111113] print:hidden">
           {/* Sol: Mobil Menü + Geniş Arama Kutusu (w-64 / w-80, kesilmeyen metin) */}
           <div className="flex items-center gap-3">
             <button
