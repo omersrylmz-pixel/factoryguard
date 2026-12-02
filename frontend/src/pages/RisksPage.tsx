@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   Badge,
   Button,
@@ -67,10 +67,11 @@ export default function RisksPage() {
   const { activeOrg, canAdmin, canEditAssets } = useAuth();
   const { t } = useLang();
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
 
-  const [statusFilter, setStatusFilter] = useState<string>("open");
-  const [severityFilter, setSeverityFilter] = useState<string>("");
-  const [ruleFilter, setRuleFilter] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<string>(searchParams.get("status") ?? "open");
+  const [severityFilter, setSeverityFilter] = useState<string>(searchParams.get("severity") ?? "");
+  const [ruleFilter, setRuleFilter] = useState<string>(searchParams.get("rule") ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [note, setNote] = useState("");
