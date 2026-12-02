@@ -1,36 +1,82 @@
 # FactoryGuard Lite
 
-Pasif OT cihaz keşfi, merkezi envanter ve açıklanabilir risk yönetimi (KOBİ fabrikaları için).
+**%100 Pasif OT (Operasyonel Teknoloji) Siber Güvenlik, Varlık Görünürlüğü ve Açıklanabilir Risk Yönetim Platformu**
 
-Durum: **Aşama 1 (Uygulama Altyapısı) tamamlandı** — bkz. [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+FactoryGuard Lite, üretim tesislerindeki PLC, HMI, SCADA sunucusu, RTU ve endüstriyel switch varlıklarını **saha ağına tek bir aktif tarama paketi göndermeden (`0 Tx Packet Injection`)** yalnızca pasif SPAN / Port Mirroring trafiği, PCAP kayıtları ve Zeek logları üzerinden keşfeden yerel-öncelikli (local-first) bir OT güvenlik platformudur.
 
-## Hızlı başlangıç (Docker Compose ile tam yığın)
+---
+
+## Temel Yetenekler
+
+### 1. Pasif Sensör & 7 Protokollü Derin Paket Analizi (L7 DPI)
+- **Desteklenen Endüstriyel Protokoller:** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)` ve `PROFINET (:34964)`.
+- **IEEE OUI Üretici Çözümleme:** MAC adresinden Siemens, Rockwell / Allen-Bradley, Schneider Electric, Omron, Moxa vb. donanım üreticisi tespiti.
+- **Canlı Pasif Paket Akışı & L7 Hex/ASCII Çözümleyici:** `32px` yoğun **Live SPAN Log Table** (Pause/Resume + protokol filtresi) ve Wireshark tarzı 5 katmanlı OSI/L7 paket bayt inceleyici.
+
+### 2. İnteraktif OT Komuta Konsolu & Görselleştirme
+- **Genel Bakış & Aksiyon Alınabilir Grafikler:**
+  - Tıklanabilir **SPAN Telemetri Osiloskopu** & 7 protokol spektrum kumandası.
+  - **Çok Boyutlu Radyal Güvenlik Kadranı** (`0–100`, `A–F`), sektör kıyaslaması, **What-If skor simülasyonu** ve 4 eksende tek tıkla iyileştirme (*Cihaz Doğrulama, Baseline Kilitleme, CVE Çözümü, RDP/SSH İzolasyonu*).
+  - Satır içi cihaz tezgahına (Workbench) sahip **ISA-95 / Purdue Katmanları** ve **Donanım Üreticisi** çubukları.
+- **React Flow (`@xyflow/react`) Ağ Topolojisi & Blast Radius:**
+  - `Purdue L3/IT` → `L2 SCADA/HMI` → `L1/L0 PLC` alt-akış grupları, animasyonlu trafik akışları, **Blast Radius (Etki Alanı)** odaklanma modu ve sağdan kayan inceleme çekmecesi (`SlideOverDrawer`).
+  - **IEC 62443 Otomatik Güvenlik Duvarı & Conduit Kural Üretici:** Onaylı baseline akışlarından **FortiGate (`FortiOS`)**, **Palo Alto (`PAN-OS`)**, **Cisco Industrial ACL** ve **Linux `nftables`** kural çıktısı.
+- **CAD Kalitesinde 3B Donanım Dijital İkizleri:** PLC (DIN rayı, OLED ekran, RUN/STOP anahtarı, RJ45 portlar), HMI (P&ID tank/pompa şeması) ve 2U SCADA Sunucusu şasileri.
+- **Hızlı Erişim:** Global **`Ctrl+K` Komut Paleti**, Çift Dilli arayüz (**`TR | EN`**) ve **Zinc-950 Karbon Koyu / Açık Mod (`🌙 / ☀️`)**.
+
+### 3. Açıklanabilir Risk Motoru, MITRE ATT&CK® ICS & Uyumluluk
+- **6 Deterministik OT Kuralı:** `NEW_ASSET`, `UNKNOWN_OT_ASSET`, `UNEXPECTED_COMMUNICATION`, `UNAPPROVED_REMOTE_PATH`, `KNOWN_VULNERABILITY`, `ASSET_NOT_SEEN`.
+- **İnteraktif MITRE ATT&CK® for ICS Matrisi** (`TA0108`, `TA0102`, `TA0100`, `TA0109`, `TA0106`, `TA0107`) ve **ICS-CERT / CVE Firmware Eşleştirme Kataloğu**.
+- **IEC 62443-3-3 (`FR1–FR7`) Uyumluluk Matrisi**, **PDF / CSV / Yazdırılabilir Yönetici Özeti** ve kurumsal SIEM sistemleri için **ArcSight CEF** dışa aktarımı.
+
+---
+
+## Hızlı Başlangıç
+
+### 1. Docker Compose ile PostgreSQL & Yığın Başlatma
 ```powershell
-docker compose -f deployment/compose.yaml up -d --build
-# İlk sahip kullanıcıyı ve organizasyonu oluşturun:
-docker compose -f deployment/compose.yaml exec -e FG_INITIAL_PASSWORD="guvenli-parola-123" backend `
-  python -m app.cli create-owner --email admin@fabrika.com --full-name "Sistem Yöneticisi" --org-name "Örnek Fabrika A.Ş."
+docker compose -f deployment/compose.yaml up -d postgres
 ```
-Web arayüzü: `http://127.0.0.1:3000` · API sağlık kontrolü: `http://127.0.0.1:8000/api/v1/health`
 
-## Yerel geliştirme ve testler
+### 2. Backend (FastAPI + Demo Veri Yükleme)
 ```powershell
-# Sensör (Aşama 0)
+cd backend
+..\.venv\Scripts\python -m alembic upgrade head
+..\.venv\Scripts\python -m app.cli seed-demo
+..\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+### 3. Frontend (React 19 + Vite 8 + Tailwind CSS v4)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+- **Web Arayüzü:** `http://localhost:3000`
+- **API Sağlık Kontrolü:** `http://127.0.0.1:8000/api/v1/health`
+- **Varsayılan Demo Hesabı:** `admin@factoryguard.com` / `FactoryGuard2026!`
+
+---
+
+## Testler ve Derleme
+
+```powershell
+# Sensör 7-Protokol L7 DPI testleri (25 test)
 .\.venv\Scripts\python -m pytest sensor -q
 
-# Backend (Aşama 1 — PostgreSQL container'ı çalışıyor olmalı)
+# Backend entegrasyon testleri
 cd backend
 ..\.venv\Scripts\python -m pytest
 
-# Frontend
+# Frontend TypeScript & Production derlemesi
 cd ..\frontend
 npm run build
 ```
 
-## Proje yapısı
-- `backend/` — FastAPI modüler monolith (`auth`, `organizations`, `sites`, `zones`, `audit`), SQLAlchemy 2, Alembic
-- `frontend/` — React 19 + TypeScript + Vite + Tailwind CSS v4 + TanStack Query
-- `sensor/` — Zeek log parser + normalizer (yalnızca pasif)
-- `sample-data/` — Sentetik demo logları ve gerçek Zeek regresyon çıktıları
-- `deployment/` — Docker Compose ve lab script'leri
-- `docs/` — Proje durumu, mimari kararlar, yol haritası, güvenlik modeli
+## Proje Yapısı
+- `sensor/` — Pasif Zeek log ve ikili `.pcap/.pcapng` 7-protokol L7 DPI ayrıştırıcı + IEEE OUI çözümleyici
+- `backend/` — FastAPI modüler monolith (`auth`, `organizations`, `sites`, `zones`, `assets`, `ingestion`, `risk_engine`, `reports`, `audit`), SQLAlchemy 2, Alembic
+- `frontend/` — React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + TanStack Query + React Flow (`@xyflow/react`) + GSAP
+- `sample-data/` — Gerçek Modbus PCAP ve çok protokollü OT laboratuvar kayıtları
+- `deployment/` — Docker Compose yapılandırması
+- `docs/` — Mimari kararlar, güvenlik modeli ve proje durumu
