@@ -1,13 +1,19 @@
 # ROADMAP
 
-| Aşama | İçerik | Tamamlanma kriteri | Durum |
+| Aşama / Faz | İçerik | Tamamlanma kriteri | Durum |
 |---|---|---|---|
-| 0 Laboratuvar | Zeek, PCAP analizi, normalizer | Örnek trafikten IP/port/protokol/bağlantı çıkarılır | ✅ Gerçek PCAP + Zeek 9.0.1 ile doğrulandı |
-| 1 Altyapı | FastAPI, PostgreSQL, Alembic, auth, org/site/zone, React iskeleti, Compose | Giriş + fabrika kaydı + DB okuma/yazma | ✅ Tamamlandı |
-| 2 Sensör aktarımı | Sensör kimliği, ingestion, heartbeat, dedup | Sensör verisi PostgreSQL'e yazılır | ✅ Tamamlandı |
-| 3 Cihaz keşfi | Asset eşleştirme, identifiers, confidence, manuel düzenleme, CSV | Görülen cihazlar envanterde, düzenlenebilir | ✅ Tamamlandı |
-| 4 İlişkiler + risk | Communications, 5 kural, puanlama, durumlar | Olaydan açıklanabilir bulgu | ✅ Tamamlandı |
-| 5 Frontend + rapor | Tüm sayfalar, CSV/PDF | Panelde cihaz/risk/rapor | ✅ Tamamlandı |
-| 6 Sertleştirme | Güvenlik/tenant/performans testleri, kurulum/kaldırma, pilot | Kontrollü pilota hazır | ✅ Tamamlandı |
+| Aşama 0 — Laboratuvar | Zeek, PCAP analizi, normalizer | Örnek trafikten IP/port/protokol/bağlantı çıkarılır | ✅ Gerçek PCAP + Zeek 9.0.1 ile doğrulandı |
+| Aşama 1 — Altyapı | FastAPI, PostgreSQL, Alembic, auth, org/site/zone, React iskeleti, Compose | Giriş + fabrika kaydı + DB okuma/yazma | ✅ Tamamlandı |
+| Aşama 2 — Sensör aktarımı | Sensör kimliği, ingestion, heartbeat, dedup | Sensör verisi PostgreSQL'e yazılır | ✅ Tamamlandı |
+| Aşama 3 — Cihaz keşfi | Asset eşleştirme, identifiers, confidence, manuel düzenleme, CSV | Görülen cihazlar envanterde, düzenlenebilir | ✅ Tamamlandı |
+| Aşama 4 — İlişkiler + risk | Communications, 6 kural, puanlama, durumlar | Olaydan açıklanabilir bulgu | ✅ Tamamlandı |
+| Aşama 5 — Frontend + rapor | Tüm sayfalar, CSV/PDF/SIEM CEF | Panelde cihaz/risk/rapor | ✅ Tamamlandı |
+| Aşama 6 — Sertleştirme | Güvenlik/tenant/performans testleri, kurulum/kaldırma, pilot | Kontrollü pilota hazır | ✅ Tamamlandı |
+| Faz 1–5 — 7 Protokollü DPI & Purdue | Modbus, S7comm, ENIP, OPC UA, BACnet, DNP3, PROFINET L7 DPI, OUI, Purdue L1–L5 | 7 endüstriyel protokol pasif L7 imza tespiti | ✅ Tamamlandı |
+| Faz 6 — OT SOC UI/UX Modernizasyonu | Zinc-950 tema, React Flow topoloji + Blast Radius, `Ctrl+K`, Live Log Table, MITRE & IEC 62443 | 7/24 SOC konsolu standardı | ✅ Tamamlandı |
+| Faz 7 — İnteraktif Grafikler & Performans | Aksiyon alınabilir Dashboard, What-If skor simülasyonu, URL derin bağlantıları, Vite code-splitting | Sıfır paket uyarısı, tek tıkla iyileştirme | ✅ Tamamlandı |
 
-Gelecek (MVP dışı): Growth, Partner, Intelligence, Enterprise; S7, EtherNet/IP, OPC UA ayrıştırma.
+## Sonraki Hedefler (Pilot & Ölçekleme)
+- Gerçek fabrika SPAN / TAP saha pilotu (Ubuntu Server LTS + Zeek canlı arayüz dinleme)
+- Ek endüstriyel protokol desteği (`IEC 60870-5-104`, `IEC 61850`, `EtherCAT`)
+- Çoklu fabrika (Multi-site) merkezi yönetim ve MSSP / Partner konsolu

@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–5 + Teknik Denetim & Çekirdek Sertleştirme ✅ TAMAMLANDI · Son güncelleme: 2026-11-18
+**Güncel aşama:** Aşama 6 + Faz 1–7 (Kurumsal OT SOC Arayüzü & İnteraktif Komuta Konsolu) ✅ TAMAMLANDI · Son güncelleme: 2026-12-03
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -9,28 +9,28 @@
 | Zeek | `zeek/zeek:latest` → 9.0.1 ✅ |
 | PostgreSQL | `postgres:16` → 16.15, healthy (`127.0.0.1:5432`) ✅ |
 | Backend | Python 3.13, FastAPI 0.162, SQLAlchemy 2.1, Alembic 1.20, Argon2-cffi (`127.0.0.1:8000`) ✅ |
-| Frontend | React 19, TypeScript, Vite 8, Tailwind CSS v4, Nginx (`127.0.0.1:3000`) ✅ |
+| Frontend | React 19, TypeScript, Vite 8 (Rolldown), Tailwind CSS v4, `@xyflow/react`, TanStack Query 5 (`127.0.0.1:3000`) ✅ |
 
 ## Aşama 6 başarı kriteri — karşılandı
-Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp sensör normalizer, HTTP exporter, PostgreSQL ingestion, kanıta dayalı cihaz envanteri, topoloji grafiği, 5 kurallı açıklanabilir risk motoru ve CSV/PDF raporlamaya kadar tüm akış uçtan uca otomatik testlerle doğrulandı; RBAC, tenant izolasyonu, bozuk girdi/SQLi dayanıklılığı ve toplu yük performansı (< 5 sn) kanıtlandı; kurulum, sağlık kontrolü, temiz kaldırma betikleri ve pilot kontrol listesi hazırlandı.
+Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp sensör normalizer, 7 protokollü pasif L7 DPI ayrıştırıcısı, HTTP exporter, PostgreSQL ingestion, kanıta dayalı cihaz envanteri, React Flow topoloji grafiği, 6 kurallı açıklanabilir risk motoru, MITRE ATT&CK® for ICS matrisi, IEC 62443 uyumluluk karnesi ve CSV/PDF/SIEM CEF raporlamaya kadar tüm akış uçtan uca otomatik testlerle doğrulandı.
 
-## Tamamlananlar (Aşama 0 – Aşama 6)
-- **Aşama 0:** Zeek JSON/TSV parser, normalizer, CLI, Docker tabanlı gerçek PCAP doğrulaması.
-- **Aşama 1:** FastAPI modüler monolith (`auth`, `organizations`, `sites`, `zones`, `audit`), Argon2id + refresh rotasyonu, bileşik tenant FK, React arayüzü.
-- **Aşama 2:** Sensör kayıt (`enroll`), SHA-256 fingerprint kimlik doğrulaması, heartbeat/sağlık kontrolü, ingestion + dedup + IP değişim geçmişi, `SensorExporter`, `SensorsPage`.
-- **Aşama 3:** Kanıta dayalı cihaz sınıflandırma (`discovery/classifier.py`), merkezi cihaz envanteri API'si (`GET/PATCH /api/v1/assets`, `POST /api/v1/assets/import` CSV), `AssetsPage` ve `AssetDetailPage`.
-- **Aşama 4:** `risk_findings`, `vulnerability_catalog`, `asset_vulnerabilities` modelleri + Alembic migration (`c41e77d29a04`); `/api/v1/communications` ve `/graph`; merkezi 100 puanlık risk puanlama modeli ve 5 temel açıklanabilir risk kuralı; `NetworkPage` ve `RisksPage`.
-- **Aşama 5:** Saf Python çok sayfalı PDF 1.4 üreticisi (`reports/pdf_writer.py`), `/api/v1/reports/summary`, `/api/v1/reports/inventory`, `/api/v1/reports/risks` ve `ReportsPage.tsx`.
-- **Aşama 6:**
-  - **Sertleştirme ve Uçtan Uca Pilot Testleri (`backend/tests/test_hardening.py`):** Gerçek PCAP → Normalizer → Exporter → Ingestion → Envanter → Topoloji → Risk → PDF/CSV E2E testi; tüm uç noktalarda RBAC (401/403) matrisi; SQLi/bozuk girdi dayanıklılık testi; 80 cihaz + 120 akış toplu yük performans testi.
-  - **Canlı Demo & Saha Hazırlık Araçları:** `python -m app.cli seed-demo`, `deployment/scripts/healthcheck.ps1`, `deployment/scripts/uninstall.ps1`, `docs/PILOT_CHECKLIST.md`.
-- **Faz 1–4 İleri OT Güvenlik Geliştirmeleri:**
-  - Web üzerinden tek tıkla `.pcap`/`.pcapng`/`.log` yükleme ve anında analiz (`POST /api/v1/sensors/{id}/analyze-upload`).
-  - Endüstriyel MAC OUI sözlüğü ve tehlikeli Modbus yazma komutu tespiti.
-  - İletişim baseline onaylama iş akışı ve SIEM CEF dışa aktarma (`GET /api/v1/reports/siem-cef`).
-  - S7comm, EtherNet/IP ve OPC UA derin paket imzası (DPI) ayrıştırıcısı, Fabrika Siber Güvenlik Duruş Endeksi (`GET /api/v1/risks/posture`) ve toplu risk durumu yönetimi (`POST /api/v1/risks/bulk-status`).
+## Tamamlananlar (Aşama 0 – Faz 7)
+- **Aşama 0–6 (Çekirdek Platform):** Zeek JSON/TSV parser, normalizer, FastAPI modüler monolith (`auth`, `organizations`, `sites`, `zones`, `audit`), Argon2id + refresh rotasyonu, sensör kimlik doğrulama & ingestion, kanıta dayalı cihaz sınıflandırma, 6 kurallı açıklanabilir risk motoru, PDF 1.4 / CSV / SIEM CEF raporlama ve RBAC/tenant/performans sertleştirme testleri (`backend/tests/test_hardening.py`).
+- **Faz 1–5 (7 Protokollü Pasif L7 DPI & Purdue):**
+  - Web üzerinden `.pcap`/`.pcapng`/`.log` yükleme ve anında analiz (`POST /api/v1/sensors/{id}/analyze-upload`).
+  - `Modbus TCP`, `S7comm`, `EtherNet/IP CIP`, `OPC UA`, `BACnet/IP`, `DNP3` ve `PROFINET` L7 imza çözümleme + IEEE MAC OUI üretici sözlüğü.
+  - ISA-95 / **Purdue Referans Modeli** (`L1`, `L2`, `L3`, `L4/L5`) sınıflandırması, Dış Ağ tespiti, toplu cihaz doğrulama ve iletişim baseline kilitleme.
+- **Faz 6 (SOC Kontrol Odası UI/UX Modernizasyonu):**
+  - Zinc-950 Karbon Koyu/Açık tema (`@custom-variant dark`), `Plus Jakarta Sans` / `Space Grotesk` / `JetBrains Mono` (`tabular-nums`) tipografi, özel açılır menüler (`Select`), `SlideOverDrawer` ve tek tıkla panoya kopyalama (`CopyButton`).
+  - **React Flow (`@xyflow/react`) Topoloji & Blast Radius:** Purdue katmanlı alt-akış şeritleri, animasyonlu trafik hatları, odaklanma modu ve **IEC 62443 Otomatik Güvenlik Duvarı Kural Üreticisi** (`FortiGate`, `Palo Alto`, `Cisco ACL`, `nftables`).
+  - **`Ctrl+K` Komut Paleti (`CommandPalette`):** IP/MAC/cihaz/risk araması, derin bağlantı (`/risks?id=...`) ve tek tıkla 7 protokollü DPI tetikleme.
+  - **Yoğun Live SPAN Log Tablosu & L7 Hex/ASCII Çözümleyici:** `SensorsPage` üzerinde kompakt PCAP araç çubuğu ve durdurulabilir 32px canlı paket akışı.
+  - **Kurumsal Görselleştirmeler:** CAD donanım ikizleri (`DeviceHardwareChassisCard`), **MITRE ATT&CK® for ICS** taktiksel matrisi ve **IEC 62443-3-3 FR1–FR7** uyumluluk matrisi + yatay A4 `@media print` baskı stili.
+- **Faz 7 (Aksiyon Alınabilir Grafikler & Performans Optimizasyonu):**
+  - Dashboard üzerindeki 4 görsel panelin tamamı interaktif hale getirildi: tıklanabilir SPAN osiloskopu, **What-If skor simülasyonlu** radyal güvenlik kadranı ve tek tıkla iyileştirme aksiyonları, Purdue/Üretici cihaz tezgahı ve protokol halka grafiği aksiyonları.
+  - Rota bazlı `React.lazy` yükleme ve Vite 8 Rolldown vendor kod bölme (`vendor-react`, `vendor-query`, `vendor-xyflow`, `vendor-motion`) ile ana paket boyutu `928 kB` → `64 kB`'ye düşürüldü.
 
-## Son test sonuçları
-- Sensör testleri: `pytest sensor/tests -v` → **24 passed**.
+## Son test ve derleme sonuçları
+- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **25 passed**.
 - Backend testleri (gerçek PostgreSQL `factoryguard_test` üzerinde): `pytest -v` → **57 passed**.
-- Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata**.
+- Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.

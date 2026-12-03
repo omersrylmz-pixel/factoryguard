@@ -36,3 +36,18 @@
   - `sensor/parsers/pcap_binary.py` ve `sensor/normalizer/normalize.py`: **BACnet/IP** (UDP 47808 BVLC `0x81`), **DNP3** (Port 20000 Data Link `0x05 0x64`) ve **PROFINET IO CM** (Port 34964 DCE/RPC `0x04`) pasif derin paket imza analizi (DPI).
   - `backend/app/modules/discovery/classifier.py` ve `backend/app/modules/assets/router.py`: ISA-95 / **Purdue Referans Modeli** (`L1`, `L2`, `L3`, `L4/L5`) katman sınıflandırması, Dış Ağ (`is_external`) tespiti ve Toplu Cihaz Doğrulama (`POST /api/v1/assets/bulk-verify`) API uç noktası.
   - `frontend/src/pages/AssetsPage.tsx` ve `AssetDetailPage.tsx`: Purdue katman rozetleri, Dış Ağ uyarı etiketi ve tek tıkla toplu cihaz doğrulama aksiyonu (**24 sensör testi** + **57 PostgreSQL testi** başarılı).
+
+## 2026-11-28 – 2026-12-03
+- Faz 6 (Endüstriyel OT SOC Arayüzü & Kurumsal Görselleştirme):
+  - `frontend/src/index.css`, `frontend/src/components/ui.tsx`, `frontend/src/layouts/AppLayout.tsx`: Zinc-950 Karbon koyu/açık tema (`@custom-variant dark`), `JetBrains Mono` (`tabular-nums`), özel tema uyumlu `Select`, `SlideOverDrawer` (Sheet) ve sadeleştirilmiş üst bar.
+  - `frontend/src/components/deviceVisuals.tsx`: CAD sınıfı 3B metalik PLC / HMI / SCADA / Switch donanım ikizleri (`DeviceHardwareChassisCard`, `DeviceHardwareThumb`).
+  - `frontend/src/pages/NetworkPage.tsx`: `@xyflow/react` (React Flow) tabanlı Purdue alt-akış şeritleri, animasyonlu trafik akışları, **Blast Radius** odaklanma modu ve **IEC 62443 Güvenlik Duvarı Kural Üreticisi** (`FortiGate`, `Palo Alto`, `Cisco ACL`, `Linux nftables`).
+  - `frontend/src/components/CommandPalette.tsx`: Global `Ctrl+K` / `Cmd+K` komut ve varlık/risk arama paleti.
+  - `frontend/src/pages/SensorsPage.tsx`: Kompakt `h-11` PCAP araç çubuğu, örnek yakalama menüsü, `32px` yoğun **Live SPAN Log Table** ve 5 katmanlı L7 Hex/ASCII paket çözümleyici.
+  - `frontend/src/pages/RisksPage.tsx` ve `ReportsPage.tsx`: **MITRE ATT&CK® for ICS** taktiksel matrisi, **IEC 62443-3-3 FR1–FR7** uyumluluk matrisi ve yatay A4 `@media print` yönetici raporu baskı stili.
+- Faz 7 (Aksiyon Alınabilir Dashboard, Derin Bağlantılar & Performans):
+  - `frontend/src/pages/DashboardPage.tsx`: 4 görsel panelin tamamı aksiyon alınabilir hale getirildi (etkileşimli SPAN osiloskopu, What-If skor önizlemeli radyal kadran + 4 eksende tek tıkla iyileştirme, Purdue/Üretici cihaz tezgahı ve protokol halka grafiği).
+  - `frontend/src/components/reactBits.tsx`: `SpotlightCard` ızgara sarmalayıcı hatası ve dinamik sayfalarda kaydırmayı yukarı atan sanal `Lenis` kaydırma çakışması giderildi.
+  - `frontend/src/App.tsx` ve `frontend/vite.config.ts`: Rota bazlı `React.lazy` yükleme ve Vite 8 Rolldown vendor kod bölme (`vendor-react`, `vendor-query`, `vendor-xyflow`, `vendor-motion`).
+  - `frontend/src/pages/RisksPage.tsx`, `AssetsPage.tsx`, `AssetDetailPage.tsx`, `ui.tsx`: Çift yönlü URL filtre/seçim senkronizasyonu (`?rule`, `?severity`, `?status`, `?id`) ve SOC operatörleri için tek tıkla panoya kopyalama (`CopyButton`).
+
