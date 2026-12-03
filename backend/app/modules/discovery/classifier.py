@@ -63,24 +63,47 @@ INDUSTRIAL_OUI_VENDORS: dict[str, str] = {
     "00:1b:1b": "Siemens AG",
     "00:0e:8c": "Siemens AG",
     "28:63:36": "Siemens AG",
+    "ac:64:17": "Siemens AG",
     "00:00:bc": "Rockwell Automation (Allen-Bradley)",
     "f4:54:33": "Rockwell Automation (Allen-Bradley)",
+    "00:1d:9c": "Rockwell Automation (Allen-Bradley)",
     "00:80:f4": "Schneider Electric (Modicon)",
     "00:00:54": "Schneider Electric",
+    "00:c0:81": "Schneider Electric",
     "00:a0:45": "Phoenix Contact",
     "00:01:05": "Beckhoff Automation",
     "00:30:de": "WAGO Kontakttechnik",
     "00:90:e8": "Moxa Technologies",
     "00:e0:4b": "Advantech Industrial",
     "00:d0:c9": "Hirschmann Automation",
+    "00:00:0a": "Omron Corporation",
+    "00:00:c9": "Emerson / Yokogawa",
+    "00:00:64": "Yokogawa Electric",
+    "00:20:4a": "Lantronix / Industrial Serial",
+    "00:00:5a": "Mitsubishi Electric",
+    "00:0f:73": "ABB Automation",
+    "00:0c:c6": "ABB Automation",
+    "00:60:65": "B&R Industrial Automation",
+    "00:0e:f0": "Festo SE",
+    "00:08:72": "Pilz GmbH (Safety PLC)",
+    "00:18:23": "Delta Electronics",
+    "00:40:84": "Honeywell Process Solutions",
+    "00:09:91": "GE Fanuc Automation",
+    "00:1e:14": "Cisco Industrial Ethernet",
 }
 
 
 def lookup_mac_oui_vendor(mac: str | None) -> str | None:
-    """MAC adresinin ilk 3 oktetinden (OUI) pasif endüstriyel üretici ipucunu döndürür."""
-    if not mac or len(mac) < 8:
+    """MAC adresinin ilk 3 oktetinden (OUI) pasif endüstriyel üretici ipucunu döndürür.
+
+    `aa:bb:cc:...`, `aa-bb-cc-...` ve Cisco `aabb.ccdd.eeff` biçimlerini destekler.
+    """
+    if not mac:
         return None
-    prefix = mac.strip().lower().replace("-", ":")[:8]
+    hex_only = re.sub(r"[^0-9a-f]", "", mac.strip().lower())
+    if len(hex_only) < 6:
+        return None
+    prefix = f"{hex_only[0:2]}:{hex_only[2:4]}:{hex_only[4:6]}"
     return INDUSTRIAL_OUI_VENDORS.get(prefix)
 
 
