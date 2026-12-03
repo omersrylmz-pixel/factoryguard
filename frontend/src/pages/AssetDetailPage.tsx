@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   CRITICALITY_LABEL,
   CriticalityBadge,
   Empty,
@@ -380,11 +381,17 @@ export default function AssetDetailPage() {
           <dl className="divide-y divide-[#E2E8F0] text-xs">
             <div className="flex items-center justify-between py-2 first:pt-0">
               <dt className="font-medium text-[#64748B]">{t("IP Adresi", "IP Address")}</dt>
-              <dd className="font-mono font-bold text-[#1C2434]">{asset.ip_address ?? "—"}</dd>
+              <dd className="flex items-center gap-1.5 font-mono font-bold text-[#1C2434]">
+                <span>{asset.ip_address ?? "—"}</span>
+                <CopyButton value={asset.ip_address} label={t("IP adresini kopyala", "Copy IP address")} />
+              </dd>
             </div>
             <div className="flex items-center justify-between py-2">
               <dt className="font-medium text-[#64748B]">{t("MAC Adresi", "MAC Address")}</dt>
-              <dd className="font-mono text-[#1C2434]">{asset.mac_address ?? "—"}</dd>
+              <dd className="flex items-center gap-1.5 font-mono text-[#1C2434]">
+                <span>{asset.mac_address ?? "—"}</span>
+                <CopyButton value={asset.mac_address} label={t("MAC adresini kopyala", "Copy MAC address")} />
+              </dd>
             </div>
             <div className="flex items-center justify-between py-2">
               <dt className="font-medium text-[#64748B]">{t("Fabrika / Bölge", "Site / Zone")}</dt>

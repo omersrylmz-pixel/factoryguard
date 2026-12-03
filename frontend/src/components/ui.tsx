@@ -834,3 +834,58 @@ export function SlideOverDrawer({
   );
 }
 
+/**
+ * SOC Operatörleri için Tek Tıkla Panoya Kopyalama Düğmesi (IP, MAC, Seri No, CVE)
+ */
+export function CopyButton({
+  value,
+  label,
+  className = "",
+}: {
+  value: string | null | undefined;
+  label?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  if (!value) return null;
+
+  async function handleCopy(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API izin verilmezse sessizce geç
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={copied ? tx("Kopyalandı", "Copied") : label ?? tx("Panoya kopyala", "Copy to clipboard")}
+      aria-label={label ?? tx("Panoya kopyala", "Copy to clipboard")}
+      className={`inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors ${
+        copied
+          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-500"
+          : "border-transparent text-zinc-400 hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-500 dark:hover:border-white/[0.1] dark:hover:bg-white/[0.06] dark:hover:text-zinc-200"
+      } ${className}`}
+    >
+      {copied ? (
+        <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      ) : (
+        <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="9" y="9" width="13" height="13" rx="2" />
+          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+

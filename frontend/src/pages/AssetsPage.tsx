@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   CRITICALITY_LABEL,
   CriticalityBadge,
   Empty,
@@ -652,9 +653,13 @@ export default function AssetsPage() {
                         <td className="px-3 py-2.5 font-mono whitespace-nowrap">
                           <div className="flex items-center gap-1.5 font-semibold text-[#1C2434]">
                             <DecryptedText text={a.ip_address ?? "—"} />
+                            <CopyButton value={a.ip_address} label={t("IP adresini kopyala", "Copy IP address")} />
                             {a.is_external && <Badge variant="danger">{t("Dış Ağ", "External")}</Badge>}
                           </div>
-                          <div className="text-[11px] text-[#64748B]">{a.mac_address ?? "—"}</div>
+                          <div className="flex items-center gap-1 text-[11px] text-[#64748B]">
+                            <span>{a.mac_address ?? "—"}</span>
+                            <CopyButton value={a.mac_address} label={t("MAC adresini kopyala", "Copy MAC address")} />
+                          </div>
                         </td>
 
                         {/* 3. Tür & Sınıflandırma (Purdue + Protokoller tek hücrede) */}
