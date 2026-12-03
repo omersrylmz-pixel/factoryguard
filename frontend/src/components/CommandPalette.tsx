@@ -254,7 +254,7 @@ export function CommandPalette({
       badgeText: r.severity.toUpperCase(),
       action: () => {
         onClose();
-        navigate("/risks");
+        navigate(`/risks?id=${encodeURIComponent(r.id)}`);
       },
     }));
 

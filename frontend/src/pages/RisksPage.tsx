@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   Badge,
@@ -67,12 +67,36 @@ export default function RisksPage() {
   const { activeOrg, canAdmin, canEditAssets } = useAuth();
   const { t } = useLang();
   const qc = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [statusFilter, setStatusFilter] = useState<string>(searchParams.get("status") ?? "open");
   const [severityFilter, setSeverityFilter] = useState<string>(searchParams.get("severity") ?? "");
   const [ruleFilter, setRuleFilter] = useState<string>(searchParams.get("rule") ?? "");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("id"));
+
+  useEffect(() => {
+    const spStatus = searchParams.get("status");
+    const spSeverity = searchParams.get("severity");
+    const spRule = searchParams.get("rule");
+    const spId = searchParams.get("id");
+    if (spStatus !== null && spStatus !== statusFilter) setStatusFilter(spStatus);
+    if (spSeverity !== null && spSeverity !== severityFilter) setSeverityFilter(spSeverity);
+    if (spRule !== null && spRule !== ruleFilter) setRuleFilter(spRule);
+    if (spId && spId !== selectedId) setSelectedId(spId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (statusFilter && statusFilter !== "open") next.set("status", statusFilter);
+    if (severityFilter) next.set("severity", severityFilter);
+    if (ruleFilter) next.set("rule", ruleFilter);
+    if (selectedId) next.set("id", selectedId);
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter, severityFilter, ruleFilter, selectedId]);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [showRulesCatalog, setShowRulesCatalog] = useState(false);
