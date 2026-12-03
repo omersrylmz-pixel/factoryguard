@@ -13,6 +13,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   Empty,
   ErrorBox,
   Field,
@@ -105,9 +106,10 @@ export default function SensorsPage() {
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const sampleMenuRef = useRef<HTMLDivElement>(null);
 
-  // Canlı Paket Akışı Terminali (Live Log Table — Pause / Resume & Protocol Filter)
+  // Canlı Paket Akışı Terminali (Live Log Table — Pause / Resume & Protocol/IP Filter)
   const [streamPaused, setStreamPaused] = useState(false);
   const [streamProtoFilter, setStreamProtoFilter] = useState<string>("ALL");
+  const [streamSearch, setStreamSearch] = useState("");
   const [streamTick, setStreamTick] = useState(0);
 
   useEffect(() => {
@@ -483,6 +485,14 @@ export default function SensorsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="search"
+              value={streamSearch}
+              onChange={(ev) => setStreamSearch(ev.target.value)}
+              placeholder={t("IP / Port filtrele…", "Filter IP / Port…")}
+              aria-label={t("Canlı paket akışını filtrele", "Filter live packet stream")}
+              className="h-7 w-36 rounded border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:border-blue-500 focus:outline-none dark:border-white/[0.1] dark:bg-[#18181B] dark:text-zinc-200 dark:placeholder:text-zinc-500"
+            />
             <div className="flex flex-wrap items-center gap-1">
               {["ALL", ...SUPPORTED_PROTOCOLS].map((p) => (
                 <button
@@ -548,9 +558,13 @@ export default function SensorsPage() {
             </thead>
             <tbody>
               {(() => {
+                const q = streamSearch.trim().toLowerCase();
                 const filteredEdges = edges.filter((e) => {
-                  if (streamProtoFilter === "ALL") return true;
-                  return e.protocol.replace(/\?+$/, "").toUpperCase() === streamProtoFilter;
+                  const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
+                  if (streamProtoFilter !== "ALL" && proto !== streamProtoFilter) return false;
+                  if (!q) return true;
+                  const hay = `${e.source_ip ?? ""} ${e.source_label} ${e.target_ip ?? ""} ${e.target_label} ${proto} ${e.target_port ?? ""}`.toLowerCase();
+                  return hay.includes(q);
                 });
                 if (filteredEdges.length === 0) {
                   return (
@@ -716,6 +730,13 @@ export default function SensorsPage() {
                   </div>
 
                   <div className="rounded-md border border-white/[0.08] bg-[#111113] p-3 font-mono text-[11px] leading-relaxed text-zinc-300 lg:col-span-5">
+                    <div className="mb-1.5 flex items-center justify-between border-b border-white/[0.06] pb-1 text-[10px] text-zinc-400">
+                      <span>HEX / ASCII PAYLOAD ({hexLines.length * 16} B)</span>
+                      <CopyButton
+                        value={hexLines.join("\n")}
+                        label={t("Hex dökümünü kopyala", "Copy Hex dump")}
+                      />
+                    </div>
                     <pre className="overflow-x-auto select-all">{hexLines.join("\n")}</pre>
                   </div>
                 </div>
