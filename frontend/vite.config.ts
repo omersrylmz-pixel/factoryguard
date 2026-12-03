@@ -6,6 +6,20 @@ import { defineConfig } from "vite";
 // olur ve refresh cookie'si (SameSite=Strict) çalışır, CORS gerekmez.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules[\\/](react|react-dom|react-router|scheduler)/ },
+            { name: "vendor-query", test: /node_modules[\\/]@tanstack/ },
+            { name: "vendor-xyflow", test: /node_modules[\\/]@xyflow/ },
+            { name: "vendor-motion", test: /node_modules[\\/](gsap|lucide-react)/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: true,
     port: 3000,
