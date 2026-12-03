@@ -21,6 +21,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   CriticalityBadge,
   Empty,
   ErrorBox,
@@ -716,6 +717,25 @@ export default function NetworkPage() {
     setTimeout(() => setFwCopied(false), 2000);
   }
 
+  function handleDownloadFirewallRules() {
+    const extMap: Record<typeof fwVendor, string> = {
+      fortigate: "conf",
+      paloalto: "txt",
+      cisco: "cfg",
+      nftables: "nft",
+    };
+    const filename = `factoryguard-conduit-${fwVendor}.${extMap[fwVendor]}`;
+    const blob = new Blob([generatedFirewallConfig], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -884,6 +904,9 @@ export default function NetworkPage() {
               ))}
               <Button size="sm" variant="outline" onClick={handleCopyFirewallRules}>
                 {fwCopied ? t("✓ Kopyalandı", "✓ Copied") : t("Kuralları Kopyala", "Copy Rules")}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={handleDownloadFirewallRules}>
+                {t("↓ Kural Dosyasını İndir", "↓ Download Config")}
               </Button>
             </div>
           }
@@ -1129,8 +1152,12 @@ export default function NetworkPage() {
                 <div className="font-mono text-[10px] text-[#64748B] uppercase">
                   {t("IP ADRESİ", "IP ADDRESS")}
                 </div>
-                <div className="mt-1 font-mono text-sm font-bold text-[#1C2434] tabular-nums">
-                  {selectedNode.ip_address ?? "—"}
+                <div className="mt-1 flex items-center gap-1.5 font-mono text-sm font-bold text-[#1C2434] tabular-nums">
+                  <span>{selectedNode.ip_address ?? "—"}</span>
+                  <CopyButton
+                    value={selectedNode.ip_address}
+                    label={t("IP adresini kopyala", "Copy IP address")}
+                  />
                 </div>
               </div>
               <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-[#1E293B] dark:bg-[#161F30]">
