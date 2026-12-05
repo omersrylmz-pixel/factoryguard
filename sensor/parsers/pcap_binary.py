@@ -23,6 +23,7 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     47808: "bacnet",
     20000: "dnp3",
     34964: "profinet",
+    2404: "iec104",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -130,6 +131,19 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
         if rpc_ver == 0x04 and pkt_type in (0x00, 0x02):
             ptype_label = "request" if pkt_type == 0x00 else "response"
             return "profinet", f"profinet.dcerpc_{ptype_label}"
+
+    # 8. IEC 60870-5-104 (TCP Port 2404, APCI Start Byte 0x68 + APDU Length 4..253)
+    if (dport == 2404 or sport == 2404) and len(payload) >= 6:
+        start_byte = payload[0]
+        apdu_len = payload[1]
+        if start_byte == 0x68 and 4 <= apdu_len <= 253:
+            ctrl0 = payload[2]
+            if (ctrl0 & 0x01) == 0:
+                return "iec104", "iec104.i_format"
+            if (ctrl0 & 0x03) == 0x01:
+                return "iec104", "iec104.s_format"
+            if (ctrl0 & 0x03) == 0x03:
+                return "iec104", "iec104.u_format"
 
     return None, None
 

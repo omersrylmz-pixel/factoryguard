@@ -23,6 +23,7 @@ PORT_HINTS = {
     20000: "dnp3?",
     47808: "bacnet?",
     34964: "profinet?",
+    2404: "iec104?",
 }
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 
