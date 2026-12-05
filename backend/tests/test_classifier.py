@@ -34,4 +34,5 @@ def test_purdue_level_classification():
     assert infer_purdue_level(asset_type="hmi", observed_protocols=["opcua"], ip_address="10.0.0.57").startswith("L2")
     assert infer_purdue_level(asset_type="network_device", observed_protocols=[], ip_address="10.0.0.1").startswith("L3")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["s7comm"], ip_address="10.0.0.99").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["iec104"], ip_address="10.20.1.50").startswith("L1/L2")
     assert infer_purdue_level(asset_type="server", observed_protocols=["https"], ip_address="1.1.1.1").startswith("L4/L5")
