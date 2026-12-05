@@ -119,6 +119,79 @@ export default function ReportsPage() {
     }
   }
 
+  const complianceRows = s
+    ? [
+        {
+          code: "FR 1 · IAC",
+          title: t("Kimlik Doğrulama & Envanter", "Identification & Auth Control"),
+          score:
+            s.assets.total > 0 ? Math.round((s.assets.verified / s.assets.total) * 100) : 100,
+          detail: t(
+            `${s.assets.verified}/${s.assets.total} OT varlığı doğrulandı (Yeni cihaz bulgusu: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
+            `${s.assets.verified}/${s.assets.total} OT assets verified (New asset findings: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
+          ),
+        },
+        {
+          code: "FR 2 · UC",
+          title: t("Kullanım & Uzaktan Erişim Kontrolü", "Use & Remote Access Control"),
+          score: (s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0) === 0 ? 100 : 45,
+          detail: t(
+            `Onaysız uzaktan erişim (RDP/SSH/VNC) bulgusu: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
+            `Unapproved remote access (RDP/SSH/VNC) findings: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
+          ),
+        },
+        {
+          code: "FR 3 · SI",
+          title: t("Sistem Bütünlüğü & Zafiyet (CVE)", "System Integrity & Patching"),
+          score: (s.risks.by_rule.KNOWN_VULNERABILITY ?? 0) === 0 ? 95 : 40,
+          detail: t(
+            `ICS-CERT / CVE doğrulanmış zafiyet bulgusu: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
+            `ICS-CERT / CVE verified vulnerability findings: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
+          ),
+        },
+        {
+          code: "FR 5 · RDF",
+          title: t("Kısıtlı Veri Akışı (Zone & Conduit)", "Restricted Data Flow (Conduits)"),
+          score: (s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0) === 0 ? 92 : 55,
+          detail: t(
+            `${s.communications.total_flows} akış izleniyor · Beklenmeyen akış bulgusu: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
+            `${s.communications.total_flows} flows monitored · Unexpected flow findings: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
+          ),
+        },
+      ]
+    : [];
+
+  function handleExportComplianceCsv() {
+    if (!s || complianceRows.length === 0) return;
+    const esc = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const header = ["Requirement", "Control Domain", "Score (%)", "Status", "Evidence Summary", "Site Scope", "Generated At"];
+    const lines = [
+      header.map(esc).join(","),
+      ...complianceRows.map((fr) =>
+        [
+          fr.code,
+          fr.title,
+          fr.score,
+          fr.score >= 80 ? "COMPLIANT" : fr.score >= 50 ? "PARTIAL" : "NON_COMPLIANT",
+          fr.detail,
+          s.site_name ?? "All Sites",
+          s.generated_at,
+        ]
+          .map(esc)
+          .join(","),
+      ),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "factoryguard-iec62443-matrix.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -422,67 +495,32 @@ export default function ReportsPage() {
             "Live assessment of the 7 Foundational Requirements based on plant inventory, network segmentation and open risk findings",
           )}
           actions={
-            <Badge
-              tone={
-                (s.risks.by_severity.critical ?? 0) === 0 && s.assets.verified >= s.assets.unverified
-                  ? "emerald"
-                  : "amber"
-              }
-              dot
-            >
-              {t(
-                `Hedef Güvenlik Seviyesi: SL-2 / Mevcut: ${
-                  (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Uyumlu" : "SL-1 (İyileştirme Gerekli)"
-                }`,
-                `Target Security Level: SL-2 / Current: ${
-                  (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Compliant" : "SL-1 (Action Required)"
-                }`,
-              )}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                tone={
+                  (s.risks.by_severity.critical ?? 0) === 0 && s.assets.verified >= s.assets.unverified
+                    ? "emerald"
+                    : "amber"
+                }
+                dot
+              >
+                {t(
+                  `Hedef Güvenlik Seviyesi: SL-2 / Mevcut: ${
+                    (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Uyumlu" : "SL-1 (İyileştirme Gerekli)"
+                  }`,
+                  `Target Security Level: SL-2 / Current: ${
+                    (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Compliant" : "SL-1 (Action Required)"
+                  }`,
+                )}
+              </Badge>
+              <Button size="sm" variant="secondary" onClick={handleExportComplianceCsv}>
+                {t("↓ Matrisi CSV İndir", "↓ Export Matrix CSV")}
+              </Button>
+            </div>
           }
         >
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {[
-              {
-                code: "FR 1 · IAC",
-                title: t("Kimlik Doğrulama & Envanter", "Identification & Auth Control"),
-                score:
-                  s.assets.total > 0
-                    ? Math.round((s.assets.verified / s.assets.total) * 100)
-                    : 100,
-                detail: t(
-                  `${s.assets.verified}/${s.assets.total} OT varlığı doğrulandı (Yeni cihaz bulgusu: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
-                  `${s.assets.verified}/${s.assets.total} OT assets verified (New asset findings: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
-                ),
-              },
-              {
-                code: "FR 2 · UC",
-                title: t("Kullanım & Uzaktan Erişim Kontrolü", "Use & Remote Access Control"),
-                score: (s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0) === 0 ? 100 : 45,
-                detail: t(
-                  `Onaysız uzaktan erişim (RDP/SSH/VNC) bulgusu: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
-                  `Unapproved remote access (RDP/SSH/VNC) findings: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
-                ),
-              },
-              {
-                code: "FR 3 · SI",
-                title: t("Sistem Bütünlüğü & Zafiyet (CVE)", "System Integrity & Patching"),
-                score: (s.risks.by_rule.KNOWN_VULNERABILITY ?? 0) === 0 ? 95 : 40,
-                detail: t(
-                  `ICS-CERT / CVE doğrulanmış zafiyet bulgusu: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
-                  `ICS-CERT / CVE verified vulnerability findings: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
-                ),
-              },
-              {
-                code: "FR 5 · RDF",
-                title: t("Kısıtlı Veri Akışı (Zone & Conduit)", "Restricted Data Flow (Conduits)"),
-                score: (s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0) === 0 ? 92 : 55,
-                detail: t(
-                  `${s.communications.total_flows} akış izleniyor · Beklenmeyen akış bulgusu: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
-                  `${s.communications.total_flows} flows monitored · Unexpected flow findings: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
-                ),
-              },
-            ].map((fr) => {
+            {complianceRows.map((fr) => {
               const toneColor =
                 fr.score >= 80
                   ? "border-t-emerald-500 text-emerald-600 dark:text-emerald-400"
