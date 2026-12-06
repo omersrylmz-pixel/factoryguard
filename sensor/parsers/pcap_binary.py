@@ -24,6 +24,8 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     20000: "dnp3",
     34964: "profinet",
     2404: "iec104",
+    1883: "mqtt",
+    8883: "mqtt",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -87,7 +89,7 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
         if proto_id == 0 and fc in _MODBUS_FC_NAMES:
             return "modbus", f"modbus.fc.{_MODBUS_FC_NAMES[fc]}"
 
-    # 2. Siemens S7comm (Port 102, TPKT 0x03 0x00 + COTP + S7 Protocol ID 0x32)
+    # 2. Siemens S7comm / IEC 61850 MMS (Port 102, TPKT 0x03 0x00 + COTP)
     if (dport == 102 or sport == 102) and len(payload) >= 8:
         if payload[0] == 0x03 and payload[1] == 0x00:
             cotp_len = payload[4]
@@ -96,6 +98,19 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
                 rosctr = payload[s7_offset + 1]
                 ros_name = _S7COMM_ROSCTR_NAMES.get(rosctr, f"ROSCTR_{rosctr}")
                 return "s7comm", f"s7comm.{ros_name.lower()}"
+            # 9. IEC 61850 MMS over ISO-TSAP (Port 102, TPKT + COTP + ISO Session/Presentation/MMS)
+            if len(payload) > s7_offset + 1 and payload[s7_offset] in (0x0D, 0x0E, 0x01, 0xA0, 0xA1, 0xA8, 0xA9):
+                pdu_tag = payload[s7_offset]
+                pdu_name = {
+                    0x0D: "session_connect",
+                    0x0E: "session_accept",
+                    0x01: "session_data",
+                    0xA0: "confirmed_request",
+                    0xA1: "confirmed_response",
+                    0xA8: "initiate_request",
+                    0xA9: "initiate_response",
+                }.get(pdu_tag, f"pdu_0x{pdu_tag:02x}")
+                return "mms", f"mms.{pdu_name}"
 
     # 3. Rockwell / ODVA EtherNet/IP (Port 44818, 24-byte ENIP Encapsulation Header)
     if (dport == 44818 or sport == 44818) and len(payload) >= 24:
@@ -144,6 +159,18 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
                 return "iec104", "iec104.s_format"
             if (ctrl0 & 0x03) == 0x03:
                 return "iec104", "iec104.u_format"
+
+    # 10. IIoT MQTT Telemetry (TCP Port 1883 / 8883, Fixed Header Packet Types)
+    if (dport in (1883, 8883) or sport in (1883, 8883)) and len(payload) >= 4:
+        pkt_type = payload[0] >> 4
+        if pkt_type == 1 and (b"MQTT" in payload[:14] or b"MQIsdp" in payload[:14]):
+            return "mqtt", "mqtt.connect"
+        if pkt_type == 2 and payload[1] == 0x02:
+            return "mqtt", "mqtt.connack"
+        if pkt_type == 3 and payload[1] >= 2:
+            return "mqtt", "mqtt.publish"
+        if pkt_type == 8 and (payload[0] & 0x0F) == 0x02:
+            return "mqtt", "mqtt.subscribe"
 
     return None, None
 
