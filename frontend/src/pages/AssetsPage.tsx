@@ -222,6 +222,43 @@ export default function AssetsPage() {
     return m ? m[0].replace(/\s+/g, "").toUpperCase() : "L1/L2";
   }
 
+  function handleExportFilteredJson() {
+    if (assets.length === 0) return;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      organization: activeOrg?.name ?? null,
+      total_filtered: assets.length,
+      assets: assets.map((a) => ({
+        id: a.id,
+        name: a.name,
+        hostname: a.hostname,
+        ip_address: a.ip_address,
+        mac_address: a.mac_address,
+        asset_type: a.asset_type,
+        purdue_level: a.purdue_level,
+        vendor: a.vendor,
+        model: a.model,
+        firmware_version: a.firmware_version,
+        criticality: a.criticality,
+        is_verified: a.is_verified,
+        is_external: a.is_external,
+        observed_protocols: a.observed_protocols ?? [],
+        last_seen_at: a.last_seen_at,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "factoryguard-assets-filtered.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -233,6 +270,13 @@ export default function AssetsPage() {
         breadcrumb={t("Cihaz Envanteri", "Device Inventory")}
         actions={
           <>
+            <Button
+              variant="secondary"
+              disabled={assets.length === 0}
+              onClick={handleExportFilteredJson}
+            >
+              {t("↓ JSON Dışa Aktar", "↓ Export JSON")}
+            </Button>
             <Button
               variant="secondary"
               onClick={() => void apiDownload("/reports/inventory?format=csv", "factoryguard-inventory.csv")}
