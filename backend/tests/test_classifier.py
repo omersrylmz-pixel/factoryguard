@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.modules.discovery.classifier import (
+    infer_from_evidence,
     infer_purdue_level,
     is_external_unicast_ip,
     lookup_mac_oui_vendor,
@@ -35,4 +36,45 @@ def test_purdue_level_classification():
     assert infer_purdue_level(asset_type="network_device", observed_protocols=[], ip_address="10.0.0.1").startswith("L3")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["s7comm"], ip_address="10.0.0.99").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["iec104"], ip_address="10.20.1.50").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["mms"], ip_address="10.20.1.51").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["mqtt"], ip_address="10.30.0.15").startswith("L1/L2")
     assert infer_purdue_level(asset_type="server", observed_protocols=["https"], ip_address="1.1.1.1").startswith("L4/L5")
+
+
+def test_infer_from_evidence_no_guessing_and_verified_override():
+    bare = infer_from_evidence(
+        current_type="unknown_device",
+        is_verified=False,
+        vendor=None,
+        hostname=None,
+        observed_protocols=[],
+        base_confidence=0.2,
+    )
+    assert bare.inferred_type == "unknown_device"
+    assert bare.classification_label == "Bilinmeyen cihaz"
+    assert bare.vendor_status_label == "Üretici bilgisi doğrulanmadı"
+
+    inferred = infer_from_evidence(
+        current_type="unknown_device",
+        is_verified=False,
+        vendor=None,
+        hostname="plc-substation-01",
+        observed_protocols=["mms"],
+        base_confidence=0.3,
+        mac_address="00:0f:73:11:22:33",
+    )
+    assert inferred.inferred_type == "plc"
+    assert inferred.confidence >= 0.65
+    assert any("ABB Automation" in r for r in inferred.reasons)
+
+    verified = infer_from_evidence(
+        current_type="plc",
+        is_verified=True,
+        vendor="Siemens AG",
+        hostname="plc-press-01",
+        observed_protocols=["s7comm"],
+        base_confidence=0.5,
+    )
+    assert verified.confidence == 1.0
+    assert "(Doğrulandı)" in verified.classification_label
+    assert verified.vendor_status_label == "Siemens AG"
