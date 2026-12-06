@@ -51,3 +51,11 @@
   - `frontend/src/App.tsx` ve `frontend/vite.config.ts`: Rota bazlı `React.lazy` yükleme ve Vite 8 Rolldown vendor kod bölme (`vendor-react`, `vendor-query`, `vendor-xyflow`, `vendor-motion`).
   - `frontend/src/pages/RisksPage.tsx`, `AssetsPage.tsx`, `AssetDetailPage.tsx`, `ui.tsx`: Çift yönlü URL filtre/seçim senkronizasyonu (`?rule`, `?severity`, `?status`, `?id`) ve SOC operatörleri için tek tıkla panoya kopyalama (`CopyButton`).
 
+## 2026-12-05 – 2026-12-06
+- Faz 8 (10 Protokollü Enerji/IIoT DPI, Denetim Dışa Aktarımları & CI):
+  - `sensor/parsers/pcap_binary.py` ve `sensor/normalizer/normalize.py`: **IEC 60870-5-104 (`TCP:2404`)**, **IEC 61850 MMS (`TCP:102`)** ve **IIoT MQTT (`TCP:1883/8883`)** pasif L7 DPI imza çözümleme desteği eklendi (`30/30` sensör testi başarılı).
+  - `backend/app/modules/discovery/classifier.py`, `backend/tests/test_classifier.py`, `backend/tests/test_scoring.py`: `ABB`, `Omron`, `Mitsubishi`, `Yokogawa`, `Honeywell`, `GE Fanuc`, `B&R`, `Festo`, `Pilz`, `Delta` ve `Cisco Industrial` OUI kayıtları, `iec104`/`mms`/`mqtt` protokol tanıma ve saf birim testleri (`8/8` başarılı).
+  - `frontend/src/pages/SensorsPage.tsx`, `NetworkPage.tsx`, `ReportsPage.tsx`, `RisksPage.tsx`, `AssetsPage.tsx`: Canlı SPAN IP/port araması + 10 protokol L7 çözümleyici, IEC 62443 firewall kural dosyası indirme, uyumluluk matrisi CSV dışa aktarımı, CVE/IP kopyalama ve filtrelenmiş envanter JSON dışa aktarımı.
+  - `.github/workflows/ci.yml`: Sensör DPI testleri, backend birim testleri ve frontend derlemesi için GitHub Actions CI iş akışı eklendi.
+
+

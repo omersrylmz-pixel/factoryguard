@@ -8,10 +8,10 @@ FactoryGuard Lite, üretim tesislerindeki PLC, HMI, SCADA sunucusu, RTU ve endü
 
 ## Temel Yetenekler
 
-### 1. Pasif Sensör & 7 Protokollü Derin Paket Analizi (L7 DPI)
-- **Desteklenen Endüstriyel Protokoller:** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)` ve `PROFINET (:34964)`.
-- **IEEE OUI Üretici Çözümleme:** MAC adresinden Siemens, Rockwell / Allen-Bradley, Schneider Electric, Omron, Moxa vb. donanım üreticisi tespiti.
-- **Canlı Pasif Paket Akışı & L7 Hex/ASCII Çözümleyici:** `32px` yoğun **Live SPAN Log Table** (Pause/Resume + protokol filtresi) ve Wireshark tarzı 5 katmanlı OSI/L7 paket bayt inceleyici.
+### 1. Pasif Sensör & 10 Protokollü Derin Paket Analizi (L7 DPI)
+- **Desteklenen Endüstriyel & IIoT Protokoller:** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `IEC 61850 MMS (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)`, `PROFINET (:34964)`, `IEC 60870-5-104 (:2404)` ve `IIoT MQTT (:1883/8883)`.
+- **IEEE OUI Üretici Çözümleme:** MAC adresinden Siemens, Rockwell / Allen-Bradley, Schneider Electric, ABB, Omron, Mitsubishi, Yokogawa, Honeywell, Pilz, Festo, Moxa vb. donanım üreticisi tespiti.
+- **Canlı Pasif Paket Akışı & L7 Hex/ASCII Çözümleyici:** `32px` yoğun **Live SPAN Log Table** (Pause/Resume, IP/Port araması ve 10 protokol filtresi) ve tek tıkla kopyalanabilen Wireshark tarzı L7 Hex/ASCII paket inceleyici.
 
 ### 2. İnteraktif OT Komuta Konsolu & Görselleştirme
 - **Genel Bakış & Aksiyon Alınabilir Grafikler:**

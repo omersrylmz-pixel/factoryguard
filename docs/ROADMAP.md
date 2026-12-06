@@ -12,8 +12,9 @@
 | Faz 1–5 — 7 Protokollü DPI & Purdue | Modbus, S7comm, ENIP, OPC UA, BACnet, DNP3, PROFINET L7 DPI, OUI, Purdue L1–L5 | 7 endüstriyel protokol pasif L7 imza tespiti | ✅ Tamamlandı |
 | Faz 6 — OT SOC UI/UX Modernizasyonu | Zinc-950 tema, React Flow topoloji + Blast Radius, `Ctrl+K`, Live Log Table, MITRE & IEC 62443 | 7/24 SOC konsolu standardı | ✅ Tamamlandı |
 | Faz 7 — İnteraktif Grafikler & Performans | Aksiyon alınabilir Dashboard, What-If skor simülasyonu, URL derin bağlantıları, Vite code-splitting | Sıfır paket uyarısı, tek tıkla iyileştirme | ✅ Tamamlandı |
+| Faz 8 — Enerji/IIoT DPI & CI | IEC 60870-5-104, IEC 61850 MMS, MQTT L7 DPI, genişletilmiş OUI, CSV/JSON denetim çıktıları, GitHub Actions CI | 10 protokol pasif DPI + otomatik CI | ✅ Tamamlandı |
 
 ## Sonraki Hedefler (Pilot & Ölçekleme)
 - Gerçek fabrika SPAN / TAP saha pilotu (Ubuntu Server LTS + Zeek canlı arayüz dinleme)
-- Ek endüstriyel protokol desteği (`IEC 60870-5-104`, `IEC 61850`, `EtherCAT`)
+- Ek saha protokol desteği (`EtherCAT`, `CANopen`, `HART-IP`)
 - Çoklu fabrika (Multi-site) merkezi yönetim ve MSSP / Partner konsolu

@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–7 (Kurumsal OT SOC Arayüzü & İnteraktif Komuta Konsolu) ✅ TAMAMLANDI · Son güncelleme: 2026-12-03
+**Güncel aşama:** Aşama 6 + Faz 1–8 (10 Protokollü Pasif L7 DPI, Kurumsal OT SOC Konsolu & CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-06
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -29,8 +29,12 @@ Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp
 - **Faz 7 (Aksiyon Alınabilir Grafikler & Performans Optimizasyonu):**
   - Dashboard üzerindeki 4 görsel panelin tamamı interaktif hale getirildi: tıklanabilir SPAN osiloskopu, **What-If skor simülasyonlu** radyal güvenlik kadranı ve tek tıkla iyileştirme aksiyonları, Purdue/Üretici cihaz tezgahı ve protokol halka grafiği aksiyonları.
   - Rota bazlı `React.lazy` yükleme ve Vite 8 Rolldown vendor kod bölme (`vendor-react`, `vendor-query`, `vendor-xyflow`, `vendor-motion`) ile ana paket boyutu `928 kB` → `64 kB`'ye düşürüldü.
+- **Faz 8 (10 Protokollü Enerji/IIoT DPI, Denetim Dışa Aktarımları & CI):**
+  - `IEC 60870-5-104 (TCP:2404)`, `IEC 61850 MMS (TCP:102)` ve `IIoT MQTT (TCP:1883/8883)` pasif L7 DPI ayrıştırıcıları, genişletilmiş 30+ OT OEM MAC OUI sözlüğü ve canlı SPAN IP/Port araması.
+  - Tek tıkla IEC 62443 uyumluluk matrisi CSV dışa aktarımı, filtrelenmiş OT varlık envanteri JSON dışa aktarımı, firewall konfigürasyon dosyası indirme ve `.github/workflows/ci.yml` otomatik CI hattı.
 
 ## Son test ve derleme sonuçları
-- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **25 passed**.
-- Backend testleri (gerçek PostgreSQL `factoryguard_test` üzerinde): `pytest -v` → **57 passed**.
+- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **30 passed**.
+- Backend saf birim testleri (`test_classifier.py`, `test_scoring.py`): `pytest --noconftest` → **8 passed**.
+- Backend entegrasyon testleri (gerçek PostgreSQL `factoryguard_test` üzerinde): `pytest -v` → **57 passed**.
 - Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.
