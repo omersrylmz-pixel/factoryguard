@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   CRITICALITY_LABEL,
   CriticalityBadge,
   Empty,
@@ -687,7 +688,13 @@ export default function RisksPage() {
                     {(cveCatalogQuery.data ?? []).map((v) => (
                       <tr key={v.id} className="hover:bg-[#F8FAFC]">
                         <td className="px-4 py-2.5 font-mono font-bold whitespace-nowrap text-[#0D9488]">
-                          {v.cve_id}
+                          <div className="flex items-center gap-1.5">
+                            <span>{v.cve_id}</span>
+                            <CopyButton
+                              value={v.cve_id}
+                              label={t("CVE kodunu kopyala", "Copy CVE ID")}
+                            />
+                          </div>
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <Badge tone={v.cvss >= 9 ? "red" : v.cvss >= 7 ? "amber" : "teal"}>
@@ -917,15 +924,29 @@ export default function RisksPage() {
                   </div>
                   <h3 className="mt-2 text-base font-bold text-[#1C2434]">{selected.title}</h3>
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                    <span className="font-mono">{selected.rule_key}</span>
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <span>{selected.rule_key}</span>
+                      <CopyButton
+                        value={selected.rule_key}
+                        label={t("Kural anahtarını kopyala", "Copy rule key")}
+                      />
+                    </span>
                     {selected.asset_id && (
-                      <Link
-                        to={`/assets/${selected.asset_id}`}
-                        className="font-semibold text-[#0D9488] hover:underline"
-                      >
-                        {t("Cihaz Konsoluna Git", "Open Device Console")} (
-                        {selected.asset_ip ?? selected.asset_name ?? t("Cihaz", "Device")}) →
-                      </Link>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Link
+                          to={`/assets/${selected.asset_id}`}
+                          className="font-semibold text-[#0D9488] hover:underline"
+                        >
+                          {t("Cihaz Konsoluna Git", "Open Device Console")} (
+                          {selected.asset_ip ?? selected.asset_name ?? t("Cihaz", "Device")}) →
+                        </Link>
+                        {selected.asset_ip && (
+                          <CopyButton
+                            value={selected.asset_ip}
+                            label={t("Cihaz IP adresini kopyala", "Copy asset IP")}
+                          />
+                        )}
+                      </span>
                     )}
                   </div>
                 </div>
