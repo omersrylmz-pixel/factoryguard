@@ -57,6 +57,9 @@ const SUPPORTED_PROTOCOLS = [
   "BACNET",
   "DNP3",
   "PROFINET",
+  "IEC104",
+  "MMS",
+  "MQTT",
 ];
 
 export default function SensorsPage() {
@@ -599,7 +602,13 @@ export default function SensorsPage() {
                                 ? "DNP3 DataLink=0x0564 · App FC=0x01 Read Class 0/1/2 Integrity"
                                 : p === "PROFINET"
                                   ? "PROFINET-RT FrameID=0x8000 Cyclic IO Data · Cycle=1.0ms"
-                                  : `${p} Session Frame · Ack=1 · Win=64240`;
+                                  : p === "IEC104"
+                                    ? "IEC 60870-5-104 APCI=0x68 · I-Format ASDU Type=45 Single Command"
+                                    : p === "MMS"
+                                      ? "IEC 61850 MMS over ISO-TSAP · Confirmed-Request Read LogicalNode"
+                                      : p === "MQTT"
+                                        ? "MQTT v3.1.1 PUBLISH · Topic='plant/line1/telemetry' QoS=1"
+                                        : `${p} Session Frame · Ack=1 · Win=64240`;
                   const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
@@ -698,11 +707,26 @@ export default function SensorsPage() {
                         "EtherNet/IP Encapsulation · Command: SendRRData (0x006F)",
                         "Common Industrial Protocol (CIP) · Service: 0x4C (Read Tag Service)",
                       ]
-                    : [
-                        `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                        `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                        `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                      ];
+                    : p === "IEC104"
+                      ? [
+                          "IEC 60870-5-104 APCI · Start Byte: 0x68 · Port TCP/2404",
+                          "Control Field: I/S/U-Format Supervisory & Telecontrol ASDU Telemetry",
+                        ]
+                      : p === "MMS"
+                        ? [
+                            "TPKT (0x03 0x00) + COTP (ISO 8073) · ISO-TSAP Port TCP/102",
+                            "IEC 61850 MMS (ISO 9506) · Substation IED Confirmed-Request / Initiate PDU",
+                          ]
+                        : p === "MQTT"
+                          ? [
+                              "MQTT Fixed Header · Port TCP/1883 · IIoT Broker Telemetry Channel",
+                              "Packet Type: CONNECT / PUBLISH · Topic-Based Edge Sensor Stream",
+                            ]
+                          : [
+                              `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
+                              `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
+                              `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
+                            ];
 
             const hexLines = [
               `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
