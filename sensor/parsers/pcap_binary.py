@@ -26,6 +26,8 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     2404: "iec104",
     1883: "mqtt",
     8883: "mqtt",
+    34980: "ethercat",
+    5094: "hartip",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -171,6 +173,27 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
             return "mqtt", "mqtt.publish"
         if pkt_type == 8 and (payload[0] & 0x0F) == 0x02:
             return "mqtt", "mqtt.subscribe"
+
+    # 11. EtherCAT over UDP (UDP Port 34980, 2-byte Frame Header Type=0x1 + Datagram Length)
+    if (dport == 34980 or sport == 34980) and len(payload) >= 12:
+        ecat_hdr = struct.unpack("<H", payload[0:2])[0]
+        ecat_type = (ecat_hdr >> 12) & 0x0F
+        ecat_len = ecat_hdr & 0x07FF
+        if ecat_type == 0x1 and 1 <= ecat_len <= 1486:
+            return "ethercat", "ethercat.ecat_datagram"
+
+    # 12. HART-IP Process Instrumentation (TCP/UDP Port 5094, 8-byte Header Version=0x01)
+    if (dport == 5094 or sport == 5094) and len(payload) >= 8:
+        version, msg_type, msg_id = payload[0], payload[1], payload[2]
+        byte_count = struct.unpack("!H", payload[6:8])[0]
+        if version == 0x01 and msg_type in (0x00, 0x01, 0x02) and msg_id in (0x00, 0x01, 0x02, 0x03) and byte_count >= 8:
+            msg_name = {
+                0x00: "session_initiate",
+                0x01: "session_close",
+                0x02: "keep_alive",
+                0x03: "pass_through",
+            }[msg_id]
+            return "hartip", f"hartip.{msg_name}"
 
     return None, None
 
