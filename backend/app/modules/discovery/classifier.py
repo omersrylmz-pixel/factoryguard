@@ -15,7 +15,21 @@ import ipaddress
 import re
 from dataclasses import dataclass
 
-INDUSTRIAL_PROTOCOLS = {"modbus", "s7comm", "enip", "cip", "opcua", "dnp3", "bacnet", "profinet", "iec104", "mms", "mqtt"}
+INDUSTRIAL_PROTOCOLS = {
+    "modbus",
+    "s7comm",
+    "enip",
+    "cip",
+    "opcua",
+    "dnp3",
+    "bacnet",
+    "profinet",
+    "iec104",
+    "mms",
+    "mqtt",
+    "ethercat",
+    "hartip",
+}
 
 
 def is_external_unicast_ip(ip_str: str | None) -> bool:

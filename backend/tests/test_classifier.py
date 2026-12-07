@@ -38,7 +38,30 @@ def test_purdue_level_classification():
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["iec104"], ip_address="10.20.1.50").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["mms"], ip_address="10.20.1.51").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["mqtt"], ip_address="10.30.0.15").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["ethercat"], ip_address="10.40.0.5").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["hartip"], ip_address="10.40.0.6").startswith("L1/L2")
     assert infer_purdue_level(asset_type="server", observed_protocols=["https"], ip_address="1.1.1.1").startswith("L4/L5")
+
+
+def test_hostname_pattern_matrix():
+    cases = [
+        ("hmi-line2", "hmi"),
+        ("scada-hist-01", "scada_server"),
+        ("ews-eng-01", "engineering_workstation"),
+        ("sw-core-plant", "network_device"),
+        ("ipc-vision-03", "industrial_pc"),
+    ]
+    for hostname, expected_type in cases:
+        res = infer_from_evidence(
+            current_type="unknown_device",
+            is_verified=False,
+            vendor=None,
+            hostname=hostname,
+            observed_protocols=[],
+            base_confidence=0.2,
+        )
+        assert res.inferred_type == expected_type
+        assert res.confidence >= 0.65
 
 
 def test_infer_from_evidence_no_guessing_and_verified_override():
