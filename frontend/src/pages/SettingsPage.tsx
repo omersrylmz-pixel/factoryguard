@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   Card,
+  CopyButton,
   CRITICALITY_LABEL,
   CriticalityBadge,
   Empty,
@@ -315,6 +316,18 @@ export default function SettingsPage() {
           "Kurumsal kiracı adı ve sistem tanımlayıcıları",
           "Enterprise tenant name and system identifiers",
         )}
+        actions={
+          orgQuery.data && (
+            <div className="inline-flex items-center gap-1.5 rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[11px] text-zinc-600 dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-300">
+              <span className="text-zinc-400">TENANT:</span>
+              <span>{orgQuery.data.id.slice(0, 8)}…</span>
+              <CopyButton
+                value={orgQuery.data.id}
+                label={t("Organizasyon kimliğini kopyala", "Copy Organization ID")}
+              />
+            </div>
+          )
+        }
       >
         {orgQuery.data && (
           <div className="space-y-4">
@@ -717,6 +730,46 @@ export default function SettingsPage() {
             "Sistemde gerçekleştirilen kritik yapılandırma, doğrulama ve sensör işlemlerinin değiştirilemez kaydı",
             "Immutable record of critical configuration, verification and sensor operations",
           )}
+          actions={
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={(auditQuery.data?.items.length ?? 0) === 0}
+              onClick={() => {
+                const items = auditQuery.data?.items ?? [];
+                if (items.length === 0) return;
+                const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+                const header = ["Timestamp", "Action", "Target Type", "Source IP", "Metadata"];
+                const rows = [
+                  header.map(esc).join(","),
+                  ...items.map((a) =>
+                    [
+                      a.created_at,
+                      a.action,
+                      a.target_type ?? "",
+                      a.ip_address ?? "",
+                      JSON.stringify(a.metadata ?? {}),
+                    ]
+                      .map(esc)
+                      .join(","),
+                  ),
+                ];
+                const blob = new Blob(["\uFEFF" + rows.join("\r\n")], {
+                  type: "text/csv;charset=utf-8",
+                });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "factoryguard-audit-logs.csv";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              {t("↓ Denetim Kaydı CSV", "↓ Export Audit CSV")}
+            </Button>
+          }
           noPadding
         >
           {auditQuery.isLoading ? (
@@ -756,7 +809,13 @@ export default function SettingsPage() {
                           {formatAuditTarget(a.target_type)}
                         </td>
                         <td className="px-4 py-2.5 font-mono text-slate-500">
-                          {a.ip_address ?? "—"}
+                          <div className="flex items-center gap-1.5">
+                            <span>{a.ip_address ?? "—"}</span>
+                            <CopyButton
+                              value={a.ip_address}
+                              label={t("Kaynak IP adresini kopyala", "Copy source IP")}
+                            />
+                          </div>
                         </td>
                         <td className="px-5 py-2.5">
                           {entries.length === 0 ? (
