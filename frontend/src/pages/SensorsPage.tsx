@@ -60,6 +60,8 @@ const SUPPORTED_PROTOCOLS = [
   "IEC104",
   "MMS",
   "MQTT",
+  "ETHERCAT",
+  "HARTIP",
 ];
 
 export default function SensorsPage() {
@@ -515,6 +517,63 @@ export default function SensorsPage() {
             <Button
               size="sm"
               variant="secondary"
+              disabled={edges.length === 0}
+              onClick={() => {
+                const q = streamSearch.trim().toLowerCase();
+                const snapshot = edges
+                  .filter((e) => {
+                    const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
+                    if (streamProtoFilter !== "ALL" && proto !== streamProtoFilter) return false;
+                    if (!q) return true;
+                    return `${e.source_ip ?? ""} ${e.source_label} ${e.target_ip ?? ""} ${e.target_label} ${proto} ${e.target_port ?? ""}`
+                      .toLowerCase()
+                      .includes(q);
+                  })
+                  .map((e) => ({
+                    id: e.id,
+                    protocol: e.protocol,
+                    protocol_confidence: e.protocol_confidence,
+                    source_ip: e.source_ip,
+                    source_label: e.source_label,
+                    target_ip: e.target_ip,
+                    target_label: e.target_label,
+                    target_port: e.target_port,
+                    connection_count: e.connection_count,
+                    cross_zone: e.cross_zone,
+                    is_baseline_approved: e.is_baseline_approved,
+                    last_seen_at: e.last_seen_at,
+                  }));
+                const blob = new Blob(
+                  [
+                    JSON.stringify(
+                      {
+                        captured_at: new Date().toISOString(),
+                        filter_protocol: streamProtoFilter,
+                        filter_query: streamSearch || null,
+                        total_flows: snapshot.length,
+                        flows: snapshot,
+                      },
+                      null,
+                      2,
+                    ),
+                  ],
+                  { type: "application/json;charset=utf-8" },
+                );
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "factoryguard-span-stream.json";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              {t("↓ JSON", "↓ JSON")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               onClick={() => setStreamPaused((v) => !v)}
             >
               {streamPaused
@@ -608,7 +667,11 @@ export default function SensorsPage() {
                                       ? "IEC 61850 MMS over ISO-TSAP · Confirmed-Request Read LogicalNode"
                                       : p === "MQTT"
                                         ? "MQTT v3.1.1 PUBLISH · Topic='plant/line1/telemetry' QoS=1"
-                                        : `${p} Session Frame · Ack=1 · Win=64240`;
+                                        : p === "ETHERCAT"
+                                          ? "EtherCAT Datagram Type=0x1 · LRW Cyclic Drive Servo Sync [UDP:34980]"
+                                          : p === "HARTIP"
+                                            ? "HART-IP v1 PassThrough · Field Transmitter PV/Loop Current [Port:5094]"
+                                            : `${p} Session Frame · Ack=1 · Win=64240`;
                   const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
@@ -722,11 +785,21 @@ export default function SensorsPage() {
                               "MQTT Fixed Header · Port TCP/1883 · IIoT Broker Telemetry Channel",
                               "Packet Type: CONNECT / PUBLISH · Topic-Based Edge Sensor Stream",
                             ]
-                          : [
-                              `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                              `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                              `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                            ];
+                          : p === "ETHERCAT"
+                            ? [
+                                "EtherCAT Frame Header · Type: 0x1 (ECAT Datagram) · Port UDP/34980",
+                                "Real-Time Motion/Drive Cyclic I/O Process Data Image",
+                              ]
+                            : p === "HARTIP"
+                              ? [
+                                  "HART-IP Header · Version: 1 · Port TCP/UDP 5094",
+                                  "Process Instrumentation Session / Pass-Through Field Transmitter Telemetry",
+                                ]
+                              : [
+                                  `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
+                                  `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
+                                  `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
+                                ];
 
             const hexLines = [
               `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
