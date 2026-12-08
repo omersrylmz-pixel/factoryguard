@@ -28,6 +28,8 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     8883: "mqtt",
     34980: "ethercat",
     5094: "hartip",
+    9600: "fins",
+    5007: "melsec",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -194,6 +196,21 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
                 0x03: "pass_through",
             }[msg_id]
             return "hartip", f"hartip.{msg_name}"
+
+    # 13. Omron FINS (UDP/TCP Port 9600, FINS/TCP magic "FINS" or 10-byte FINS/UDP ICF+RSV+GCT)
+    if (dport == 9600 or sport == 9600) and len(payload) >= 12:
+        if payload[:4] == b"FINS":
+            return "fins", "fins.tcp_frame"
+        icf, rsv, gct = payload[0], payload[1], payload[2]
+        if (icf & 0x80) == 0x80 and rsv == 0x00 and gct == 0x02:
+            return "fins", "fins.response" if (icf & 0x40) else "fins.command"
+
+    # 14. Mitsubishi MELSEC MC Protocol 3E (TCP/UDP Port 5007, Subheader 0x5000 / 0xD000)
+    if (dport == 5007 or sport == 5007) and len(payload) >= 11:
+        if payload[0] == 0x50 and payload[1] == 0x00:
+            return "melsec", "melsec.mc3e_request"
+        if payload[0] == 0xD0 and payload[1] == 0x00:
+            return "melsec", "melsec.mc3e_response"
 
     return None, None
 

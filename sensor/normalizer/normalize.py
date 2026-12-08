@@ -28,6 +28,8 @@ PORT_HINTS = {
     8883: "mqtt?",
     34980: "ethercat?",
     5094: "hartip?",
+    9600: "fins?",
+    5007: "melsec?",
 }
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 
