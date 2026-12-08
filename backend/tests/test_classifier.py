@@ -15,6 +15,9 @@ def test_lookup_mac_oui_formats():
     assert lookup_mac_oui_vendor("0000.0a11.2233") == "Omron Corporation"
     assert lookup_mac_oui_vendor("00:08:72:01:02:03") == "Pilz GmbH (Safety PLC)"
     assert lookup_mac_oui_vendor("00:0e:f0:aa:bb:cc") == "Festo SE"
+    assert lookup_mac_oui_vendor("00:0c:0b:12:34:56") == "KUKA Roboter GmbH"
+    assert lookup_mac_oui_vendor("00:0d:71:11:22:33") == "FANUC Corporation"
+    assert lookup_mac_oui_vendor("00:e0:91:44:55:66") == "Yaskawa Electric Corporation"
     assert lookup_mac_oui_vendor("de:ad:be:ef:00:01") is None
     assert lookup_mac_oui_vendor("") is None
     assert lookup_mac_oui_vendor(None) is None
@@ -40,6 +43,8 @@ def test_purdue_level_classification():
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["mqtt"], ip_address="10.30.0.15").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["ethercat"], ip_address="10.40.0.5").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["hartip"], ip_address="10.40.0.6").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["fins"], ip_address="10.50.0.10").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["melsec"], ip_address="10.50.0.25").startswith("L1/L2")
     assert infer_purdue_level(asset_type="server", observed_protocols=["https"], ip_address="1.1.1.1").startswith("L4/L5")
 
 

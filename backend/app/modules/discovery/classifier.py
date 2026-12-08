@@ -29,6 +29,8 @@ INDUSTRIAL_PROTOCOLS = {
     "mqtt",
     "ethercat",
     "hartip",
+    "fins",
+    "melsec",
 }
 
 
@@ -104,6 +106,10 @@ INDUSTRIAL_OUI_VENDORS: dict[str, str] = {
     "00:40:84": "Honeywell Process Solutions",
     "00:09:91": "GE Fanuc Automation",
     "00:1e:14": "Cisco Industrial Ethernet",
+    "00:0b:ab": "Advantech Co., Ltd.",
+    "00:e0:91": "Yaskawa Electric Corporation",
+    "00:0d:71": "FANUC Corporation",
+    "00:0c:0b": "KUKA Roboter GmbH",
 }
 
 
