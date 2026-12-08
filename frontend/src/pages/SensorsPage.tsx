@@ -62,6 +62,8 @@ const SUPPORTED_PROTOCOLS = [
   "MQTT",
   "ETHERCAT",
   "HARTIP",
+  "FINS",
+  "MELSEC",
 ];
 
 export default function SensorsPage() {
@@ -671,7 +673,11 @@ export default function SensorsPage() {
                                           ? "EtherCAT Datagram Type=0x1 · LRW Cyclic Drive Servo Sync [UDP:34980]"
                                           : p === "HARTIP"
                                             ? "HART-IP v1 PassThrough · Field Transmitter PV/Loop Current [Port:5094]"
-                                            : `${p} Session Frame · Ack=1 · Win=64240`;
+                                            : p === "FINS"
+                                              ? "Omron FINS Command · MRC=0x01 SRC=0x01 Memory Area Read [Port:9600]"
+                                              : p === "MELSEC"
+                                                ? "Mitsubishi MELSEC MC-3E · SubHeader=0x5000 Batch Read D-Reg [Port:5007]"
+                                                : `${p} Session Frame · Ack=1 · Win=64240`;
                   const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
@@ -795,11 +801,21 @@ export default function SensorsPage() {
                                   "HART-IP Header · Version: 1 · Port TCP/UDP 5094",
                                   "Process Instrumentation Session / Pass-Through Field Transmitter Telemetry",
                                 ]
-                              : [
-                                  `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                                  `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                                  `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                                ];
+                              : p === "FINS"
+                                ? [
+                                    "Omron FINS Frame · ICF=0x80 RSV=0x00 GCT=0x02 · Port UDP/TCP 9600",
+                                    "Factory Interface Network Service · Memory Area Read / Controller Status",
+                                  ]
+                                : p === "MELSEC"
+                                  ? [
+                                      "Mitsubishi MELSEC MC-3E Binary · Subheader: 0x5000 · Port TCP/UDP 5007",
+                                      "PLC Device Memory Batch Read/Write (D/M/X/Y Registers)",
+                                    ]
+                                  : [
+                                      `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
+                                      `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
+                                      `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
+                                    ];
 
             const hexLines = [
               `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
