@@ -736,6 +736,35 @@ export default function NetworkPage() {
     URL.revokeObjectURL(url);
   }
 
+  function handleExportTopologyJson() {
+    if (nodes.length === 0 && edges.length === 0) return;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      organization: activeOrg?.name ?? null,
+      layout_mode: layoutMode,
+      blast_radius_node_id: selectedNodeId,
+      summary: {
+        nodes: nodes.length,
+        edges: edges.length,
+        approved_baseline: approvedCount,
+        cross_zone: crossZoneCount,
+      },
+      nodes,
+      edges,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "factoryguard-topology-snapshot.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -747,6 +776,13 @@ export default function NetworkPage() {
         )}
         actions={
           <>
+            <Button
+              variant="secondary"
+              disabled={nodes.length === 0 && edges.length === 0}
+              onClick={handleExportTopologyJson}
+            >
+              <span>{t("↓ Topoloji JSON", "↓ Export JSON")}</span>
+            </Button>
             <Button variant="secondary" onClick={() => setFwOpen((prev) => !prev)}>
               <svg className="h-3.5 w-3.5 text-sky-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
