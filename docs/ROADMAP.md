@@ -13,8 +13,9 @@
 | Faz 6 — OT SOC UI/UX Modernizasyonu | Zinc-950 tema, React Flow topoloji + Blast Radius, `Ctrl+K`, Live Log Table, MITRE & IEC 62443 | 7/24 SOC konsolu standardı | ✅ Tamamlandı |
 | Faz 7 — İnteraktif Grafikler & Performans | Aksiyon alınabilir Dashboard, What-If skor simülasyonu, URL derin bağlantıları, Vite code-splitting | Sıfır paket uyarısı, tek tıkla iyileştirme | ✅ Tamamlandı |
 | Faz 8 — Enerji/IIoT DPI & CI | IEC 60870-5-104, IEC 61850 MMS, MQTT L7 DPI, genişletilmiş OUI, CSV/JSON denetim çıktıları, GitHub Actions CI | 10 protokol pasif DPI + otomatik CI | ✅ Tamamlandı |
+| Faz 9 — Saha/Robotik DPI & Dışa Aktarım | EtherCAT, HART-IP, Omron FINS, Mitsubishi MELSEC L7 DPI, KUKA/FANUC/Yaskawa OUI, Topoloji/SPAN JSON & Audit CSV | 14 protokol pasif DPI + tam denetim çıktıları | ✅ Tamamlandı |
 
 ## Sonraki Hedefler (Pilot & Ölçekleme)
 - Gerçek fabrika SPAN / TAP saha pilotu (Ubuntu Server LTS + Zeek canlı arayüz dinleme)
-- Ek saha protokol desteği (`EtherCAT`, `CANopen`, `HART-IP`)
+- Ek saha protokol desteği (`CANopen`, `CC-Link IE`, `DeviceNet`)
 - Çoklu fabrika (Multi-site) merkezi yönetim ve MSSP / Partner konsolu

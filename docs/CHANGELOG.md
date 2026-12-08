@@ -58,4 +58,11 @@
   - `frontend/src/pages/SensorsPage.tsx`, `NetworkPage.tsx`, `ReportsPage.tsx`, `RisksPage.tsx`, `AssetsPage.tsx`: Canlı SPAN IP/port araması + 10 protokol L7 çözümleyici, IEC 62443 firewall kural dosyası indirme, uyumluluk matrisi CSV dışa aktarımı, CVE/IP kopyalama ve filtrelenmiş envanter JSON dışa aktarımı.
   - `.github/workflows/ci.yml`: Sensör DPI testleri, backend birim testleri ve frontend derlemesi için GitHub Actions CI iş akışı eklendi.
 
+## 2026-12-07 – 2026-12-08
+- Faz 9 (14 Protokollü Saha/Robotik DPI & Tam Dışa Aktarım Ekosistemi):
+  - `sensor/parsers/pcap_binary.py` ve `sensor/normalizer/normalize.py`: **EtherCAT (`UDP:34980`)**, **HART-IP (`TCP/UDP:5094`)**, **Omron FINS (`UDP/TCP:9600`)** ve **Mitsubishi MELSEC MC-3E (`TCP/UDP:5007`)** pasif L7 DPI imza çözümleyicileri eklendi (`36/36` sensör testi başarılı).
+  - `backend/app/modules/discovery/classifier.py` ve `backend/tests/test_classifier.py`: `ethercat`, `hartip`, `fins`, `melsec` protokol tanıma, robotik/CNC OEM (`KUKA`, `FANUC`, `Yaskawa`, `Advantech`) OUI kayıtları ve hostname desen matrisi birim testleri (`9/9` başarılı).
+  - `frontend/src/pages/SensorsPage.tsx`, `NetworkPage.tsx`, `SettingsPage.tsx`: 14 protokollü canlı SPAN filtresi + L7 çözümleyici profilleri, canlı SPAN akışı JSON anlık görüntü indirme, Purdue topoloji JSON dışa aktarma, kiracı/IP kopyalama ve güvenlik denetim kaydı CSV dışa aktarma eklendi.
+
+
 

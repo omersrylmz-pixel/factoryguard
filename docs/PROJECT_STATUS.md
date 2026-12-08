@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–8 (10 Protokollü Pasif L7 DPI, Kurumsal OT SOC Konsolu & CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-06
+**Güncel aşama:** Aşama 6 + Faz 1–9 (14 Protokollü Pasif L7 DPI, Kurumsal OT SOC Konsolu & CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-08
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -32,9 +32,12 @@ Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp
 - **Faz 8 (10 Protokollü Enerji/IIoT DPI, Denetim Dışa Aktarımları & CI):**
   - `IEC 60870-5-104 (TCP:2404)`, `IEC 61850 MMS (TCP:102)` ve `IIoT MQTT (TCP:1883/8883)` pasif L7 DPI ayrıştırıcıları, genişletilmiş 30+ OT OEM MAC OUI sözlüğü ve canlı SPAN IP/Port araması.
   - Tek tıkla IEC 62443 uyumluluk matrisi CSV dışa aktarımı, filtrelenmiş OT varlık envanteri JSON dışa aktarımı, firewall konfigürasyon dosyası indirme ve `.github/workflows/ci.yml` otomatik CI hattı.
+- **Faz 9 (14 Protokollü Saha/Robotik DPI & Tam Dışa Aktarım Ekosistemi):**
+  - `EtherCAT (UDP:34980)`, `HART-IP (TCP/UDP:5094)`, `Omron FINS (UDP/TCP:9600)` ve `Mitsubishi MELSEC MC-3E (TCP/UDP:5007)` pasif L7 DPI imza çözümleyicileri ile `KUKA`, `FANUC` ve `Yaskawa` robotik OUI kayıtları.
+  - Canlı SPAN akışı JSON anlık görüntü indirme, Purdue topoloji JSON dışa aktarma, kiracı/IP kopyalama ve güvenlik denetim kaydı CSV dışa aktarma.
 
 ## Son test ve derleme sonuçları
-- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **30 passed**.
-- Backend saf birim testleri (`test_classifier.py`, `test_scoring.py`): `pytest --noconftest` → **8 passed**.
+- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **36 passed**.
+- Backend saf birim testleri (`test_classifier.py`, `test_scoring.py`): `pytest --noconftest` → **9 passed**.
 - Backend entegrasyon testleri (gerçek PostgreSQL `factoryguard_test` üzerinde): `pytest -v` → **57 passed**.
 - Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.
