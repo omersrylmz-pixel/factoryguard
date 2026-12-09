@@ -31,6 +31,8 @@ INDUSTRIAL_PROTOCOLS = {
     "hartip",
     "fins",
     "melsec",
+    "srtp",
+    "fox",
 }
 
 
@@ -110,6 +112,10 @@ INDUSTRIAL_OUI_VENDORS: dict[str, str] = {
     "00:e0:91": "Yaskawa Electric Corporation",
     "00:0d:71": "FANUC Corporation",
     "00:0c:0b": "KUKA Roboter GmbH",
+    "00:10:8d": "Johnson Controls (BMS)",
+    "00:1c:c4": "Tridium / Niagara (BMS)",
+    "00:01:fc": "Keyence Corporation",
+    "00:12:5e": "Unitronics PLC",
 }
 
 
