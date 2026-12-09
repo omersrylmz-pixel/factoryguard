@@ -30,6 +30,9 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     5094: "hartip",
     9600: "fins",
     5007: "melsec",
+    18245: "srtp",
+    1911: "fox",
+    4911: "fox",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -211,6 +214,25 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
             return "melsec", "melsec.mc3e_request"
         if payload[0] == 0xD0 and payload[1] == 0x00:
             return "melsec", "melsec.mc3e_response"
+
+    # 15. GE Fanuc / Emerson SRTP (TCP Port 18245, 56-byte SRTP Header)
+    if (dport == 18245 or sport == 18245) and len(payload) >= 56:
+        pkt_type = payload[0]
+        if pkt_type == 0x00 and payload[1] == 0x00 and payload[:16] == bytes(16):
+            return "srtp", "srtp.init_request"
+        if pkt_type in (0x01, 0x02, 0x03, 0x08) and payload[42] == 0xC0:
+            srtp_names = {
+                0x01: "init_ack",
+                0x02: "service_request",
+                0x03: "service_ack",
+                0x08: "error",
+            }
+            return "srtp", f"srtp.{srtp_names[pkt_type]}"
+
+    # 16. Tridium Niagara Fox BMS/SCADA (TCP Port 1911 / 4911, ASCII "fox " header)
+    if (dport in (1911, 4911) or sport in (1911, 4911)) and len(payload) >= 8:
+        if payload.startswith(b"fox "):
+            return "fox", "fox.hello" if b"fox hello" in payload[:64] else "fox.message"
 
     return None, None
 

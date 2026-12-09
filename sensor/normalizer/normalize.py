@@ -30,6 +30,9 @@ PORT_HINTS = {
     5094: "hartip?",
     9600: "fins?",
     5007: "melsec?",
+    18245: "srtp?",
+    1911: "fox?",
+    4911: "fox?",
 }
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 
