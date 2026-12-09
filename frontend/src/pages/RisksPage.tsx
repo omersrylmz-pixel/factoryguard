@@ -244,6 +244,46 @@ export default function RisksPage() {
     });
   }
 
+  function handleExportRisksJson() {
+    if (findings.length === 0) return;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      organization: activeOrg?.name ?? null,
+      filters: {
+        status: statusFilter || "all",
+        severity: severityFilter || "all",
+        rule_key: ruleFilter || "all",
+      },
+      total_findings: findings.length,
+      findings: findings.map((f) => ({
+        id: f.id,
+        rule_key: f.rule_key,
+        severity: f.severity,
+        score: f.score,
+        confidence: f.confidence,
+        status: f.status,
+        title: f.title,
+        asset_id: f.asset_id,
+        asset_name: f.asset_name,
+        asset_ip: f.asset_ip,
+        recommendation: f.recommendation,
+        evidence: f.evidence,
+        last_seen_at: f.last_seen_at,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "factoryguard-risks-filtered.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -255,6 +295,13 @@ export default function RisksPage() {
         )}
         actions={
           <>
+            <Button
+              variant="secondary"
+              disabled={findings.length === 0}
+              onClick={handleExportRisksJson}
+            >
+              {t("↓ Risk JSON", "↓ Export JSON")}
+            </Button>
             <Button
               variant={showCveCatalog ? "outline" : "secondary"}
               onClick={() => setShowCveCatalog((v) => !v)}
