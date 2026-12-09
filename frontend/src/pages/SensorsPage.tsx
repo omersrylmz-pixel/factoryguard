@@ -64,6 +64,8 @@ const SUPPORTED_PROTOCOLS = [
   "HARTIP",
   "FINS",
   "MELSEC",
+  "SRTP",
+  "FOX",
 ];
 
 export default function SensorsPage() {
@@ -677,7 +679,11 @@ export default function SensorsPage() {
                                               ? "Omron FINS Command · MRC=0x01 SRC=0x01 Memory Area Read [Port:9600]"
                                               : p === "MELSEC"
                                                 ? "Mitsubishi MELSEC MC-3E · SubHeader=0x5000 Batch Read D-Reg [Port:5007]"
-                                                : `${p} Session Frame · Ack=1 · Win=64240`;
+                                                : p === "SRTP"
+                                                  ? "GE Fanuc SRTP Service Request · Read PLC System Memory [TCP:18245]"
+                                                  : p === "FOX"
+                                                    ? "Tridium Niagara Fox Hello · BMS Station Version/Host Sync [TCP:1911]"
+                                                    : `${p} Session Frame · Ack=1 · Win=64240`;
                   const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
@@ -811,11 +817,21 @@ export default function SensorsPage() {
                                       "Mitsubishi MELSEC MC-3E Binary · Subheader: 0x5000 · Port TCP/UDP 5007",
                                       "PLC Device Memory Batch Read/Write (D/M/X/Y Registers)",
                                     ]
-                                  : [
-                                      `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                                      `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                                      `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                                    ];
+                                  : p === "SRTP"
+                                    ? [
+                                        "GE Fanuc / Emerson SRTP Header · 56-Byte Control Frame · Port TCP/18245",
+                                        "Service Request Protocol · PLC Register & Program Status Telemetry",
+                                      ]
+                                    : p === "FOX"
+                                      ? [
+                                          "Tridium Niagara Fox ASCII Header · Port TCP/1911 & 4911",
+                                          "Building Management / SCADA Station Metadata & Point Sync",
+                                        ]
+                                      : [
+                                          `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
+                                          `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
+                                          `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
+                                        ];
 
             const hexLines = [
               `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
