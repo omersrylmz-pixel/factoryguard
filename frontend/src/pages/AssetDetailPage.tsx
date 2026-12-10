@@ -193,6 +193,47 @@ export default function AssetDetailPage() {
     });
   }
 
+  function handleExportAssetDossier() {
+    if (!asset) return;
+    const { communications, observations, identifiers, risk_findings, ...core } = asset;
+    const payload = {
+      exported_at: new Date().toISOString(),
+      organization: activeOrg?.name ?? null,
+      format: "factoryguard.asset_dossier.v1",
+      asset: core,
+      context: {
+        site: site ? { id: site.id, name: site.name } : null,
+        zone: currentZone ? { id: currentZone.id, name: currentZone.name } : null,
+        capture_sensor: captureSensor ? { id: captureSensor.id, name: captureSensor.name } : null,
+      },
+      summary: {
+        total_connections: totalConnections,
+        inbound_flows: inboundFlows.length,
+        outbound_flows: outboundFlows.length,
+        active_ports: activePorts,
+        open_findings: openFindings.length,
+        max_risk_score: maxRiskScore,
+        hourly_activity_utc: hourlyActivity,
+      },
+      identifiers,
+      communications,
+      observations,
+      risk_findings,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = (asset.ip_address || asset.hostname || asset.id).replace(/[^a-zA-Z0-9._-]+/g, "_");
+    a.href = url;
+    a.download = `factoryguard-asset-${slug}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -206,6 +247,9 @@ export default function AssetDetailPage() {
             <Link to="/assets">
               <Button variant="secondary">{t("← Envantere Dön", "← Back to Inventory")}</Button>
             </Link>
+            <Button variant="secondary" onClick={handleExportAssetDossier}>
+              {t("↓ Cihaz Dosyası JSON", "↓ Asset Dossier JSON")}
+            </Button>
             {canEditAssets && !asset.is_verified && (
               <Button
                 variant="outline"
