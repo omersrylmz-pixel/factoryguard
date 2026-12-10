@@ -20,6 +20,7 @@ def test_lookup_mac_oui_formats():
     assert lookup_mac_oui_vendor("00:e0:91:44:55:66") == "Yaskawa Electric Corporation"
     assert lookup_mac_oui_vendor("00:10:8d:aa:bb:cc") == "Johnson Controls (BMS)"
     assert lookup_mac_oui_vendor("00:01:fc:12:34:56") == "Keyence Corporation"
+    assert lookup_mac_oui_vendor("00-01-05-aa-bb-cc") == "Beckhoff Automation"
     assert lookup_mac_oui_vendor("de:ad:be:ef:00:01") is None
     assert lookup_mac_oui_vendor("") is None
     assert lookup_mac_oui_vendor(None) is None
@@ -49,6 +50,10 @@ def test_purdue_level_classification():
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["melsec"], ip_address="10.50.0.25").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["srtp"], ip_address="10.60.0.10").startswith("L1/L2")
     assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["fox"], ip_address="10.60.0.12").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["ads"], ip_address="10.70.0.20").startswith("L1/L2")
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["codesys"], ip_address="10.70.0.30").startswith("L1/L2")
+    # Port-hint-only evidence ("ads?") must not elevate the asset to an OT control layer
+    assert infer_purdue_level(asset_type="unknown_device", observed_protocols=["ads?"], ip_address="10.70.0.21").startswith("Belirsiz")
     assert infer_purdue_level(asset_type="server", observed_protocols=["https"], ip_address="1.1.1.1").startswith("L4/L5")
 
 

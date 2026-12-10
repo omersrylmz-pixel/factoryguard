@@ -33,6 +33,8 @@ INDUSTRIAL_PROTOCOLS = {
     "melsec",
     "srtp",
     "fox",
+    "ads",
+    "codesys",
 }
 
 
