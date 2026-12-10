@@ -66,6 +66,8 @@ const SUPPORTED_PROTOCOLS = [
   "MELSEC",
   "SRTP",
   "FOX",
+  "ADS",
+  "CODESYS",
 ];
 
 export default function SensorsPage() {
@@ -683,7 +685,11 @@ export default function SensorsPage() {
                                                   ? "GE Fanuc SRTP Service Request · Read PLC System Memory [TCP:18245]"
                                                   : p === "FOX"
                                                     ? "Tridium Niagara Fox Hello · BMS Station Version/Host Sync [TCP:1911]"
-                                                    : `${p} Session Frame · Ack=1 · Win=64240`;
+                                                    : p === "ADS"
+                                                      ? "Beckhoff ADS Read · AMS Port 851 IndexGroup=0x4020 PLC Symbol Read [TCP:48898]"
+                                                      : p === "CODESYS"
+                                                        ? "CODESYS V3 Block Driver · Magic=0x000117E8 Runtime Service Call [TCP:11740]"
+                                                        : `${p} Session Frame · Ack=1 · Win=64240`;
                   const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
@@ -827,11 +833,21 @@ export default function SensorsPage() {
                                           "Tridium Niagara Fox ASCII Header · Port TCP/1911 & 4911",
                                           "Building Management / SCADA Station Metadata & Point Sync",
                                         ]
-                                      : [
-                                          `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                                          `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                                          `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                                        ];
+                                      : p === "ADS"
+                                        ? [
+                                            "Beckhoff TwinCAT AMS/TCP Header · 32-Byte AMS Routing Frame · Port TCP/48898",
+                                            "ADS Command Set · Read/Write/ReadState/DeviceNotification (TwinCAT PLC Runtime)",
+                                          ]
+                                        : p === "CODESYS"
+                                          ? [
+                                              "CODESYS V3 Block Driver Header · Magic 0x000117E8 · Port TCP/11740",
+                                              "IEC 61131-3 Runtime · Online Login / Download / Variable Access Services",
+                                            ]
+                                          : [
+                                              `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
+                                              `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
+                                              `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
+                                            ];
 
             const hexLines = [
               `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
