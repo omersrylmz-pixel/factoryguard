@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–9 (14 Protokollü Pasif L7 DPI, Kurumsal OT SOC Konsolu & CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-08
+**Güncel aşama:** Aşama 6 + Faz 1–10 (18 Protokollü Pasif L7 DPI, Kurumsal OT SOC Konsolu & CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-10
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -35,9 +35,12 @@ Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp
 - **Faz 9 (14 Protokollü Saha/Robotik DPI & Tam Dışa Aktarım Ekosistemi):**
   - `EtherCAT (UDP:34980)`, `HART-IP (TCP/UDP:5094)`, `Omron FINS (UDP/TCP:9600)` ve `Mitsubishi MELSEC MC-3E (TCP/UDP:5007)` pasif L7 DPI imza çözümleyicileri ile `KUKA`, `FANUC` ve `Yaskawa` robotik OUI kayıtları.
   - Canlı SPAN akışı JSON anlık görüntü indirme, Purdue topoloji JSON dışa aktarma, kiracı/IP kopyalama ve güvenlik denetim kaydı CSV dışa aktarma.
+- **Faz 10 (18 Protokollü BMS/PLC Runtime DPI & Adli Dışa Aktarımlar):**
+  - `GE SRTP (TCP:18245)`, `Tridium Niagara Fox (TCP:1911/4911)`, `Beckhoff TwinCAT ADS/AMS (TCP:48898)` ve `CODESYS V3 (TCP:11740)` pasif L7 DPI imza çözümleyicileri ile `Tridium`, `Johnson Controls`, `Keyence` ve `Unitronics` OUI kayıtları.
+  - Filtrelenmiş risk bulguları JSON dışa aktarımı (SOC/SOAR) ve cihaz detay sayfasında tek cihazlık adli dosya (`factoryguard.asset_dossier.v1`) JSON dışa aktarımı.
 
 ## Son test ve derleme sonuçları
-- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **36 passed**.
+- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **42 passed**.
 - Backend saf birim testleri (`test_classifier.py`, `test_scoring.py`): `pytest --noconftest` → **9 passed**.
 - Backend entegrasyon testleri (gerçek PostgreSQL `factoryguard_test` üzerinde): `pytest -v` → **57 passed**.
 - Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.

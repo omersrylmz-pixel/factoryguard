@@ -64,5 +64,11 @@
   - `backend/app/modules/discovery/classifier.py` ve `backend/tests/test_classifier.py`: `ethercat`, `hartip`, `fins`, `melsec` protokol tanıma, robotik/CNC OEM (`KUKA`, `FANUC`, `Yaskawa`, `Advantech`) OUI kayıtları ve hostname desen matrisi birim testleri (`9/9` başarılı).
   - `frontend/src/pages/SensorsPage.tsx`, `NetworkPage.tsx`, `SettingsPage.tsx`: 14 protokollü canlı SPAN filtresi + L7 çözümleyici profilleri, canlı SPAN akışı JSON anlık görüntü indirme, Purdue topoloji JSON dışa aktarma, kiracı/IP kopyalama ve güvenlik denetim kaydı CSV dışa aktarma eklendi.
 
+## 2026-12-09 – 2026-12-10
+- Faz 10 (18 Protokollü BMS/PLC Runtime DPI & Adli Dışa Aktarımlar):
+  - `sensor/parsers/pcap_binary.py` ve `sensor/normalizer/normalize.py`: **GE SRTP (`TCP:18245`)**, **Tridium Niagara Fox (`TCP:1911/4911`)**, **Beckhoff TwinCAT ADS/AMS (`TCP:48898`)** ve **CODESYS V3 (`TCP:11740`)** pasif L7 DPI imza çözümleyicileri eklendi; ADS komut kimliği + istek/yanıt bayrağı ayrıştırması (`42/42` sensör testi başarılı).
+  - `backend/app/modules/discovery/classifier.py` ve `backend/tests/test_classifier.py`: `srtp`, `fox`, `ads`, `codesys` protokol tanıma, `Tridium`, `Johnson Controls`, `Keyence`, `Unitronics` OUI kayıtları ve yalnızca port ipucuna (`ads?`) dayalı kanıtın OT katmanına yükseltilmediğini doğrulayan test (`9/9` başarılı).
+  - `frontend/src/pages/SensorsPage.tsx`, `RisksPage.tsx`, `AssetDetailPage.tsx`: 18 protokollü canlı SPAN filtresi + L7 çözümleyici profilleri, filtrelenmiş risk bulguları JSON dışa aktarımı ve tek cihazlık adli dosya (`factoryguard.asset_dossier.v1`) JSON dışa aktarımı eklendi.
+
 
 

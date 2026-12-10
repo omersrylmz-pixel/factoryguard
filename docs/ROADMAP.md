@@ -14,6 +14,7 @@
 | Faz 7 — İnteraktif Grafikler & Performans | Aksiyon alınabilir Dashboard, What-If skor simülasyonu, URL derin bağlantıları, Vite code-splitting | Sıfır paket uyarısı, tek tıkla iyileştirme | ✅ Tamamlandı |
 | Faz 8 — Enerji/IIoT DPI & CI | IEC 60870-5-104, IEC 61850 MMS, MQTT L7 DPI, genişletilmiş OUI, CSV/JSON denetim çıktıları, GitHub Actions CI | 10 protokol pasif DPI + otomatik CI | ✅ Tamamlandı |
 | Faz 9 — Saha/Robotik DPI & Dışa Aktarım | EtherCAT, HART-IP, Omron FINS, Mitsubishi MELSEC L7 DPI, KUKA/FANUC/Yaskawa OUI, Topoloji/SPAN JSON & Audit CSV | 14 protokol pasif DPI + tam denetim çıktıları | ✅ Tamamlandı |
+| Faz 10 — BMS/PLC Runtime DPI & Adli Çıktılar | GE SRTP, Niagara Fox, Beckhoff ADS/AMS, CODESYS V3 L7 DPI, BMS OUI, Risk JSON & Cihaz Adli Dosyası JSON | 18 protokol pasif DPI + SOC/SOAR entegrasyon çıktıları | ✅ Tamamlandı |
 
 ## Sonraki Hedefler (Pilot & Ölçekleme)
 - Gerçek fabrika SPAN / TAP saha pilotu (Ubuntu Server LTS + Zeek canlı arayüz dinleme)
