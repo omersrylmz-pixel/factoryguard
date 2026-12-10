@@ -33,6 +33,8 @@ PORT_HINTS = {
     18245: "srtp?",
     1911: "fox?",
     4911: "fox?",
+    48898: "ads?",
+    11740: "codesys?",
 }
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 

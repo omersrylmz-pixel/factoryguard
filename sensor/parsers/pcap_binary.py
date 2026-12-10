@@ -33,6 +33,8 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     18245: "srtp",
     1911: "fox",
     4911: "fox",
+    48898: "ads",
+    11740: "codesys",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -81,6 +83,18 @@ _BACNET_BVLC_FUNCS: dict[int, str] = {
     0x09: "DISTRIBUTE_BROADCAST",
     0x0A: "ORIGINAL_UNICAST_NPDU",
     0x0B: "ORIGINAL_BROADCAST_NPDU",
+}
+
+_ADS_COMMAND_NAMES: dict[int, str] = {
+    0x0001: "read_device_info",
+    0x0002: "read",
+    0x0003: "write",
+    0x0004: "read_state",
+    0x0005: "write_control",
+    0x0006: "add_notification",
+    0x0007: "delete_notification",
+    0x0008: "device_notification",
+    0x0009: "read_write",
 }
 
 
@@ -233,6 +247,20 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
     if (dport in (1911, 4911) or sport in (1911, 4911)) and len(payload) >= 8:
         if payload.startswith(b"fox "):
             return "fox", "fox.hello" if b"fox hello" in payload[:64] else "fox.message"
+
+    # 17. Beckhoff TwinCAT ADS/AMS (TCP Port 48898, 6-byte AMS/TCP + 32-byte AMS header)
+    if (dport == 48898 or sport == 48898) and len(payload) >= 38:
+        if payload[0] == 0x00 and payload[1] == 0x00:
+            ams_len = struct.unpack("<I", payload[2:6])[0]
+            cmd_id, state_flags = struct.unpack("<HH", payload[22:26])
+            if ams_len >= 32 and cmd_id in _ADS_COMMAND_NAMES and state_flags & 0x0004:
+                suffix = "response" if state_flags & 0x0001 else "request"
+                return "ads", f"ads.{_ADS_COMMAND_NAMES[cmd_id]}.{suffix}"
+
+    # 18. CODESYS V3 Runtime (TCP Port 11740, Block Driver magic 0x000117E8)
+    if (dport == 11740 or sport == 11740) and len(payload) >= 8:
+        if payload[:4] == b"\x00\x01\x17\xe8":
+            return "codesys", "codesys.v3_block"
 
     return None, None
 
