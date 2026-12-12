@@ -459,3 +459,117 @@ def analyze_sensor_upload(
         open_risks_total=open_risks,
     )
 
+
+_MAX_STREAM_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+
+
+@router.post("/{sensor_id}/analyze-stream", response_model=SensorUploadAnalyzeOut)
+async def analyze_sensor_stream(
+    sensor_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    ctx: AnalystTenant,
+    filename: str = "stream-capture.pcap",
+):
+    """Base64 yükü olmadan doğrudan ham ikili (application/octet-stream) PCAP/PCAPNG/Zeek log akış analizi."""
+    sensor = _get_sensor_or_404(db, ctx, sensor_id)
+    if sensor.status == "revoked":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "İptal edilmiş (revoked) sensör üzerinden analiz yapılamaz",
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > _MAX_STREAM_UPLOAD_BYTES:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "Akışlı dosya boyutu en fazla 50 MB olabilir",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Gönderilen ikili akış boş")
+
+    label = (request.headers.get("X-Filename") or filename or "stream-capture.pcap").strip()
+    is_pcap = raw_bytes[:4] in _PCAP_MAGICS or label.lower().endswith((".pcap", ".pcapng", ".cap"))
+    if is_pcap:
+        try:
+            bundle = parse_pcap_bytes(raw_bytes, str(sensor.id))
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    else:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir) / "stream.log"
+            tmp_path.write_bytes(raw_bytes)
+            norm = Normalizer(str(sensor.id))
+            for rec in read_zeek_log(tmp_path):
+                if "func" in rec:
+                    norm.add_modbus(rec)
+                elif "fc_request" in rec:
+                    norm.add_dnp3(rec)
+                elif "function_name" in rec or "rosctr" in rec:
+                    norm.add_s7comm(rec)
+                elif "assigned_addr" in rec or "client_addr" in rec:
+                    norm.add_dhcp(rec)
+                elif "query" in rec and "answers" in rec:
+                    norm.add_dns(rec)
+                else:
+                    norm.add_conn(rec)
+            bundle = {"observations": norm.observations(), "communications": norm.communications()}
+
+    raw_obs = bundle.get("observations") or []
+    raw_comms = bundle.get("communications") or []
+    if not raw_obs and not raw_comms:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Akışta geçerli IPv4/IPv6 veya Zeek bağlantı kaydı bulunamadı",
+        )
+
+    obs_models = [ObservationIn.model_validate(o) for o in raw_obs]
+    comm_models = [CommunicationIn.model_validate(c) for c in raw_comms]
+    obs_stats = ingest_observations(db, sensor, obs_models) if obs_models else None
+    comm_stats = ingest_communications(db, sensor, comm_models) if comm_models else None
+
+    sensor.last_seen_at = datetime.now(UTC)
+    if sensor.status == "offline":
+        sensor.status = "active"
+
+    record(
+        db,
+        "sensor.analyze_stream",
+        user_id=ctx.user.id,
+        organization_id=ctx.organization_id,
+        target_type="sensor",
+        target_id=sensor.id,
+        metadata={"filename": label, "bytes": total, "devices_discovered": len(obs_models)},
+        ip_address=client_ip(request),
+    )
+    db.commit()
+
+    open_risks = (
+        db.scalar(
+            select(func.count())
+            .select_from(RiskFinding)
+            .where(
+                RiskFinding.organization_id == ctx.organization_id,
+                RiskFinding.status.in_(("open", "investigating")),
+            )
+        )
+        or 0
+    )
+    return SensorUploadAnalyzeOut(
+        filename=label,
+        devices_discovered=len(obs_models),
+        assets_created=obs_stats.assets_created if obs_stats else 0,
+        assets_updated=obs_stats.assets_updated if obs_stats else 0,
+        communications_created=comm_stats.communications_created if comm_stats else 0,
+        communications_updated=comm_stats.communications_updated if comm_stats else 0,
+        open_risks_total=open_risks,
+    )
+

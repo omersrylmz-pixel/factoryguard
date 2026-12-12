@@ -1,6 +1,9 @@
 """FactoryGuard Lite API — modüler monolith giriş noktası."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -12,6 +15,7 @@ from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.communications.router import router as communications_router
 from app.modules.ingestion.router import router as ingestion_router
+from app.modules.maintenance import maintenance_scheduler_loop
 from app.modules.organizations.router import router as org_router
 from app.modules.reports.router import router as reports_router
 from app.modules.risk_engine.router import router as risks_router
@@ -20,7 +24,24 @@ from app.modules.sites.router import router as site_router
 from app.modules.vulnerabilities.router import router as vulnerabilities_router
 from app.modules.zones.router import router as zone_router
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    s = get_settings()
+    task: asyncio.Task[None] | None = None
+    if s.env != "test" and s.enable_background_scheduler:
+        task = asyncio.create_task(maintenance_scheduler_loop(s.scheduler_interval_seconds))
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app() -> FastAPI:
@@ -28,6 +49,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="FactoryGuard Lite API",
         version=VERSION,
+        lifespan=_lifespan,
         # Production'da şema keşfini kapat.
         docs_url=None if settings.env == "production" else "/api/docs",
         openapi_url=None if settings.env == "production" else "/api/openapi.json",

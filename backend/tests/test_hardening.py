@@ -577,7 +577,8 @@ def test_audit_fixes_end_to_end_consistency_and_lifecycle(client, make_org, make
     # 7. Kural kataloğu uç noktası
     rules_cat = client.get("/api/v1/risks/rules", headers=h_admin)
     assert rules_cat.status_code == 200
-    assert len(rules_cat.json()["rules"]) == 6
+    assert len(rules_cat.json()["rules"]) == 9
+    assert all(r.get("mitre_tactic_id") and r.get("mitre_technique_id") for r in rules_cat.json()["rules"])
 
     # 8. Purdue seviyesi ve toplu cihaz doğrulama (bulk-verify) kontrolü
     assert "L1" in modbus_plc["purdue_level"] or "L2" in modbus_plc["purdue_level"]

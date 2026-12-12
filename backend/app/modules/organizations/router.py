@@ -246,3 +246,42 @@ def update_member(
         role=target_m.role,
         is_active=target_u.is_active,
     )
+
+
+class MaintenanceRunRequest(BaseModel):
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+@router.post("/{org_id}/maintenance/run")
+def trigger_organization_maintenance(
+    org_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    body: MaintenanceRunRequest | None = None,
+) -> dict[str, object]:
+    """Zamanlanmış risk motoru değerlendirmesini ve veri saklama (retention) temizliğini çalıştırır."""
+    from app.modules.maintenance import run_organization_maintenance
+
+    caller_m = _membership_or_404(db, org_id, user)
+    if caller_m.role not in ("owner", "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Bu işlem için yetkiniz yok")
+
+    days = body.retention_days if body else None
+    result = run_organization_maintenance(db, org_id, retention_days=days)
+    record(
+        db,
+        "organization.maintenance_run",
+        user_id=user.id,
+        organization_id=org_id,
+        target_type="organization",
+        target_id=org_id,
+        metadata={
+            "retention_days": result["retention_days"],
+            "observations_purged": result["observations_purged"],
+            "audit_logs_purged": result["audit_logs_purged"],
+        },
+        ip_address=client_ip(request),
+    )
+    db.commit()
+    return result

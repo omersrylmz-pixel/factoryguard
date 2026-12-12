@@ -35,9 +35,23 @@ from app.models import (
 )
 from app.modules.discovery.classifier import INDUSTRIAL_PROTOCOLS
 from app.modules.risk_engine.scoring import calculate_risk_score
+from app.modules.vulnerabilities.version_match import matches_firmware_version
 
-OT_CRITICAL_PORTS = {502: "Modbus TCP", 102: "Siemens S7", 44818: "EtherNet/IP", 4840: "OPC UA", 20000: "DNP3"}
+OT_CRITICAL_PORTS = {
+    502: "Modbus TCP",
+    102: "Siemens S7 / MMS",
+    44818: "EtherNet/IP",
+    4840: "OPC UA",
+    20000: "DNP3",
+    2404: "IEC 60870-5-104",
+    9600: "Omron FINS",
+    5007: "Mitsubishi MELSEC",
+    48898: "Beckhoff ADS",
+    11740: "CODESYS V3",
+}
 REMOTE_ADMIN_PORTS = {22: "SSH", 23: "Telnet", 3389: "RDP", 5900: "VNC"}
+CLEARTEXT_ADMIN_PORTS = {21: "FTP", 23: "Telnet", 69: "TFTP", 80: "HTTP"}
+CLEARTEXT_ADMIN_PROTOS = {"ftp", "telnet", "tftp", "http"}
 MODBUS_WRITE_FUNCTIONS = {
     "WRITE_SINGLE_COIL",
     "WRITE_SINGLE_REGISTER",
@@ -57,6 +71,10 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "finding_category": "observation",
         "triggering_condition": "asset.is_verified == False",
         "description": "Pasif trafikte görülen ancak teknik ekip tarafından henüz doğrulanmamış cihaz.",
+        "mitre_tactic_id": "TA0102",
+        "mitre_tactic_name": "Discovery",
+        "mitre_technique_id": "T0846",
+        "mitre_technique_name": "Remote System Discovery",
     },
     "UNKNOWN_OT_ASSET": {
         "rule_id": "FG-RULE-002",
@@ -65,6 +83,10 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "finding_category": "potential_concern",
         "triggering_condition": "observed_ot_protocols != [] AND (asset_type == 'unknown_device' OR vendor is None OR not is_verified)",
         "description": "Uygulama katmanında doğrulanmış endüstriyel protokol konuşan fakat kimliği eksik cihaz.",
+        "mitre_tactic_id": "TA0100",
+        "mitre_tactic_name": "Collection",
+        "mitre_technique_id": "T0861",
+        "mitre_technique_name": "Point & Tag Identification",
     },
     "UNEXPECTED_COMMUNICATION": {
         "rule_id": "FG-RULE-003",
@@ -73,6 +95,10 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "finding_category": "potential_concern",
         "triggering_condition": "not is_baseline_approved AND ((ot_flow AND (not src.is_verified OR cross_zone)) OR modbus_write_on_unverified)",
         "description": "Baseline onayı olmayan bölgeler arası / doğrulanmamış kaynaklı OT iletişimi veya Modbus yazma komutu.",
+        "mitre_tactic_id": "TA0109",
+        "mitre_tactic_name": "Lateral Movement",
+        "mitre_technique_id": "T0869",
+        "mitre_technique_name": "Standard Application Layer Protocol",
     },
     "UNAPPROVED_REMOTE_PATH": {
         "rule_id": "FG-RULE-004",
@@ -81,14 +107,22 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "finding_category": "potential_concern",
         "triggering_condition": "target_port IN {22, 23, 3389, 5900} OR peer_ip.is_global_unicast",
         "description": "Üretim ağında SSH/Telnet/RDP/VNC kullanımı veya genel (public) IP adresiyle doğrudan iletişim.",
+        "mitre_tactic_id": "TA0108",
+        "mitre_tactic_name": "Initial Access",
+        "mitre_technique_id": "T0886",
+        "mitre_technique_name": "Remote Services",
     },
     "KNOWN_VULNERABILITY": {
         "rule_id": "FG-RULE-005",
         "rule_key": "KNOWN_VULNERABILITY",
         "name": "Doğrulanmış Ürün ve Sürüm Kanıtıyla Bilinen Güvenlik Açığı",
         "finding_category": "verified_vulnerability_match",
-        "triggering_condition": "lower(asset.vendor, asset.model, asset.firmware_version) == lower(catalog.vendor, catalog.product, catalog.version_exact)",
-        "description": "Cihazın üretici, model ve tam firmware sürümü güvenlik açığı kataloğundaki CVE kaydıyla birebir eşleşti.",
+        "triggering_condition": "lower(asset.vendor, asset.model) == lower(catalog.vendor, catalog.product) AND matches_firmware_version(asset.firmware_version, catalog.version_exact)",
+        "description": "Cihazın üretici, model ve firmware sürümü güvenlik açığı kataloğundaki CVE tam sürüm veya aralık ifadesiyle eşleşti.",
+        "mitre_tactic_id": "TA0104",
+        "mitre_tactic_name": "Execution",
+        "mitre_technique_id": "T0866",
+        "mitre_technique_name": "Exploitation of Remote Services",
     },
     "ASSET_NOT_SEEN": {
         "rule_id": "FG-RULE-006",
@@ -97,6 +131,46 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "finding_category": "observation",
         "triggering_condition": f"(site_latest_seen_at - asset.last_seen_at) >= {STALE_ASSET_DAYS} days",
         "description": "Tesis ağında aktif trafik devam ederken tanımlı eşik süreden uzun süredir gözlemlenmeyen cihaz.",
+        "mitre_tactic_id": "TA0107",
+        "mitre_tactic_name": "Impact",
+        "mitre_technique_id": "T0826",
+        "mitre_technique_name": "Loss of Availability",
+    },
+    "PURDUE_VIOLATION": {
+        "rule_id": "FG-RULE-007",
+        "rule_key": "PURDUE_VIOLATION",
+        "name": "ISA-95 / Purdue Katman Atlama İhlali (L3/IT → L1 Saha Kontrol)",
+        "finding_category": "potential_concern",
+        "triggering_condition": "not is_baseline_approved AND src_layer IN {'L3', 'L4/L5'} AND dst.asset_type == 'plc'",
+        "description": "Kurumsal IT/L3 sunucu veya dış ağ düğümünden L2 SCADA/DMZ katmanı atlanarak doğrudan L1 PLC saha denetleyicisine erişim.",
+        "mitre_tactic_id": "TA0109",
+        "mitre_tactic_name": "Lateral Movement",
+        "mitre_technique_id": "T0886",
+        "mitre_technique_name": "Remote Services (Cross-Layer Conduit Bypass)",
+    },
+    "CLEARTEXT_OT_ADMIN": {
+        "rule_id": "FG-RULE-008",
+        "rule_key": "CLEARTEXT_OT_ADMIN",
+        "name": "Şifresiz (Düz Metin) OT Yönetim veya Dosya Aktarım Protokolü",
+        "finding_category": "potential_concern",
+        "triggering_condition": "not is_baseline_approved AND (target_port IN {21, 23, 69, 80} OR protocol IN {'ftp', 'telnet', 'tftp', 'http'}) AND dst_is_ot",
+        "description": "PLC/HMI/SCADA veya ağ cihazı üzerinde şifresiz Telnet, FTP, TFTP veya HTTP yönetim protokolü kullanımı.",
+        "mitre_tactic_id": "TA0100",
+        "mitre_tactic_name": "Collection",
+        "mitre_technique_id": "T0830",
+        "mitre_technique_name": "Adversary-in-the-Middle (Cleartext Credential/Config Exposure)",
+    },
+    "DANGEROUS_OT_COMMAND": {
+        "rule_id": "FG-RULE-009",
+        "rule_key": "DANGEROUS_OT_COMMAND",
+        "name": "Kritik Endüstriyel Yazma / Durdurma / Program Yükleme Komutu",
+        "finding_category": "potential_concern",
+        "triggering_condition": "ot_write_commands != [] (S7 STOP/WRITE/DOWNLOAD, CIP Write Tag, DNP3 Operate, IEC104 Command ASDU, ADS Write, Modbus Write)",
+        "description": "Pasif L7 DPI ile fiziksel süreci değiştirebilen PLC yazma, CPU STOP, blok indirme veya doğrudan anahtarlama komutu tespit edildi.",
+        "mitre_tactic_id": "TA0106",
+        "mitre_tactic_name": "Impair Process Control",
+        "mitre_technique_id": "T0855",
+        "mitre_technique_name": "Unauthorized Command Message",
     },
 }
 
@@ -144,6 +218,10 @@ def _enrich_evidence(
         "rule_name": meta.get("name", rule_key),
         "finding_category": meta.get("finding_category", "potential_concern"),
         "triggering_condition": triggering_condition or meta.get("triggering_condition", ""),
+        "mitre_tactic_id": meta.get("mitre_tactic_id"),
+        "mitre_tactic_name": meta.get("mitre_tactic_name"),
+        "mitre_technique_id": meta.get("mitre_technique_id"),
+        "mitre_technique_name": meta.get("mitre_technique_name"),
         "evaluated_at": evaluated_at.isoformat(),
         **evidence,
     }
@@ -244,7 +322,7 @@ def evaluate_organization_risks(
             if prev is None or ts > prev:
                 site_latest_seen[a.site_id] = ts
 
-    # Varlık bazlı doğrulanmış protokolleri ve Modbus yazma kanıtlarını topla
+    # Varlık bazlı doğrulanmış protokolleri, Modbus ve diğer OT yazma/kontrol kanıtlarını topla
     obs_rows = db.scalars(
         select(AssetObservation).where(AssetObservation.organization_id == organization_id)
     ).all()
@@ -252,6 +330,8 @@ def evaluate_organization_risks(
     logs_by_asset: dict[uuid.UUID, set[str]] = {}
     write_funcs_by_asset: dict[uuid.UUID, set[str]] = {}
     write_sources_by_asset: dict[uuid.UUID, set[str]] = {}
+    ot_write_cmds_by_asset: dict[uuid.UUID, set[str]] = {}
+    ot_write_srcs_by_asset: dict[uuid.UUID, set[str]] = {}
     for o in obs_rows:
         for p in o.evidence.get("observed_protocols") or []:
             if isinstance(p, str) and p and not p.endswith("?"):
@@ -265,6 +345,12 @@ def evaluate_organization_risks(
         for src_ip in o.evidence.get("modbus_write_sources") or []:
             if isinstance(src_ip, str):
                 write_sources_by_asset.setdefault(o.asset_id, set()).add(src_ip)
+        for cmd in o.evidence.get("ot_write_commands") or []:
+            if isinstance(cmd, str) and cmd:
+                ot_write_cmds_by_asset.setdefault(o.asset_id, set()).add(cmd)
+        for src_ip in o.evidence.get("ot_write_sources") or []:
+            if isinstance(src_ip, str) and src_ip:
+                ot_write_srcs_by_asset.setdefault(o.asset_id, set()).add(src_ip)
 
     # İletişim kayıtlarını topla (yalnızca protocol_confidence == 'observed' olanlar cihaz protokol kanıtıdır)
     comm_stmt = select(AssetCommunication).where(AssetCommunication.organization_id == organization_id)
@@ -432,16 +518,64 @@ def evaluate_organization_risks(
             created_count += int(created)
             updated_count += int(not created)
 
-        # --- KURAL 5: KNOWN_VULNERABILITY (yalnızca yeterli ürün + sürüm kanıtıyla) ---
+        # --- KURAL 9: DANGEROUS_OT_COMMAND (S7/CIP/DNP3/IEC104/ADS yazma, durdurma ve blok indirme komutları) ---
+        non_modbus_dangerous = sorted(
+            c for c in ot_write_cmds_by_asset.get(asset.id, set()) if not c.startswith("modbus.")
+        )
+        dangerous_srcs = sorted(ot_write_srcs_by_asset.get(asset.id, set()))
+        if non_modbus_dangerous:
+            score_res = calculate_risk_score(
+                asset_criticality="critical",
+                network_exposure_ratio=0.65 if not asset.is_verified else 0.45,
+                has_unexpected_behavior=True,
+                has_inventory_gap=inv_gap,
+            )
+            dedup = "dangerous_l7_ot_command"
+            active_keys.add((asset.id, "DANGEROUS_OT_COMMAND", dedup))
+            _, created = _upsert_finding(
+                db,
+                organization_id=organization_id,
+                asset_id=asset.id,
+                rule_key="DANGEROUS_OT_COMMAND",
+                dedup_key=dedup,
+                title=f"Kritik OT yazma/durdurma komutu tespit edildi ({', '.join(non_modbus_dangerous)})",
+                description=(
+                    f"Pasif L7 paket analiziyle {asset.ip_address or asset.name} cihazına yönelik fiziksel süreci "
+                    f"değiştirebilen kontrol komutları ({', '.join(non_modbus_dangerous)}) gözlemlendi."
+                ),
+                severity=score_res.severity,
+                score=score_res.score,
+                confidence=0.95,
+                evidence={
+                    "what_observed": f"{asset.ip_address} cihazına {', '.join(non_modbus_dangerous)} L7 kontrol/yazma komutları gönderildi.",
+                    "why_important": "PLC STOP, program bloğu indirme veya doğrudan etiket/anahtarlama yazma komutları üretimi anında durdurabilir veya güvenlik mantığını değiştirebilir.",
+                    "supporting_data": {
+                        "ip_address": asset.ip_address,
+                        "ot_write_commands": non_modbus_dangerous,
+                        "initiating_client_ips": dangerous_srcs,
+                        "asset_verified": asset.is_verified,
+                    },
+                    "score_breakdown": score_res.breakdown,
+                },
+                recommendation=(
+                    "Komutu gönderen istemci IP adresinin yetkili mühendislik istasyonu olup olmadığını ve bakım "
+                    "penceresi kaydını doğrulayın; PLC fiziksel anahtarını RUN modunda kilitleyin."
+                ),
+                observed_at=asset.last_seen_at or now,
+                evaluated_at=now,
+            )
+            created_count += int(created)
+            updated_count += int(not created)
+
+        # --- KURAL 5: KNOWN_VULNERABILITY (tam sürüm VEYA semantik sürüm aralığı eşleşmesiyle) ---
         if asset.vendor and asset.model and asset.firmware_version:
             v_norm = asset.vendor.strip().lower()
             m_norm = asset.model.strip().lower()
-            fw_norm = asset.firmware_version.strip().lower()
             for vuln in catalog:
                 if (
                     vuln.vendor.strip().lower() == v_norm
                     and vuln.product.strip().lower() == m_norm
-                    and vuln.version_exact.strip().lower() == fw_norm
+                    and matches_firmware_version(asset.firmware_version, vuln.version_exact)
                 ):
                     av = db.scalar(
                         select(AssetVulnerability).where(
@@ -680,6 +814,113 @@ def evaluate_organization_risks(
                 recommendation=(
                     "Bu bağlantının yetkili bir bakım/uzaktan erişim kanalından (ör. endüstriyel DMZ / jump host) "
                     "gelip gelmediğini kontrol edin. Doğrudan internet veya düz metin (Telnet/VNC) erişimlerini kapatın."
+                ),
+                observed_at=comm.last_seen_at,
+                evaluated_at=now,
+            )
+            created_count += int(created)
+            updated_count += int(not created)
+
+        # --- KURAL 7: PURDUE_VIOLATION (L3/IT veya Dış Ağ -> doğrudan L1 PLC erişimi) ---
+        src_is_l3_or_ext = src.asset_type in ("server", "computer", "network_device") or _is_global_unicast_ip(
+            src.ip_address
+        )
+        dst_is_l1_plc = dst.asset_type == "plc"
+        if (not comm.is_baseline_approved) and src_is_l3_or_ext and dst_is_l1_plc:
+            score_res = calculate_risk_score(
+                asset_criticality="critical",
+                network_exposure_ratio=0.75,
+                has_unexpected_behavior=True,
+                has_inventory_gap=_has_inventory_gap(dst),
+            )
+            dedup = f"purdue:{src.id}->{dst.id}:{port}"
+            active_keys.add((dst.id, "PURDUE_VIOLATION", dedup))
+            _, created = _upsert_finding(
+                db,
+                organization_id=organization_id,
+                asset_id=dst.id,
+                rule_key="PURDUE_VIOLATION",
+                dedup_key=dedup,
+                title=f"Purdue katman atlama ihlali (L3/IT → L1 PLC): {src.ip_address} → {dst.ip_address}",
+                description=(
+                    f"L3/IT veya dış ağ katmanındaki {src.ip_address} ({src.asset_type}) düğümü, L2 SCADA/DMZ "
+                    f"katmanını atlayarak doğrudan L1 saha denetleyicisi {dst.ip_address} (PLC) ile iletişim kuruyor."
+                ),
+                severity=score_res.severity,
+                score=score_res.score,
+                confidence=0.9,
+                evidence={
+                    "what_observed": f"{src.ip_address} ({src.asset_type}) → {dst.ip_address} (PLC) doğrudan {proto.upper()}:{port} bağlantısı.",
+                    "why_important": "ISA-95 / IEC 62443 mimarisinde L3/IT sistemlerinin L1 PLC'lere doğrudan erişmesi, kurumsal ağdaki bir ihlalin fiziksel üretime doğrudan sıçramasına yol açar.",
+                    "supporting_data": {
+                        "source_ip": src.ip_address,
+                        "source_type": src.asset_type,
+                        "target_ip": dst.ip_address,
+                        "target_type": dst.asset_type,
+                        "protocol": proto,
+                        "target_port": port,
+                    },
+                    "score_breakdown": score_res.breakdown,
+                },
+                recommendation=(
+                    "L3/IT ile L1 saha ağı arasına endüstriyel DMZ / veri diyotu veya L2 SCADA/Historian vekili "
+                    "konumlandırın; doğrudan L3→L1 trafiğini güvenlik duvarında engelleyin."
+                ),
+                observed_at=comm.last_seen_at,
+                evaluated_at=now,
+            )
+            created_count += int(created)
+            updated_count += int(not created)
+
+        # --- KURAL 8: CLEARTEXT_OT_ADMIN (Telnet / FTP / TFTP / HTTP şifresiz yönetim) ---
+        is_cleartext_admin = (port in CLEARTEXT_ADMIN_PORTS) or (proto_clean in CLEARTEXT_ADMIN_PROTOS)
+        dst_is_ot_role = dst.asset_type in (
+            "plc",
+            "hmi",
+            "scada_server",
+            "industrial_pc",
+            "engineering_workstation",
+            "network_device",
+        ) or bool(protocols_by_asset.get(dst.id, set()) & INDUSTRIAL_PROTOCOLS)
+        if (not comm.is_baseline_approved) and is_cleartext_admin and dst_is_ot_role:
+            svc_label = CLEARTEXT_ADMIN_PORTS.get(port or -1, proto_clean.upper())
+            score_res = calculate_risk_score(
+                asset_criticality=dst.criticality,
+                network_exposure_ratio=0.55,
+                has_unexpected_behavior=True,
+                has_inventory_gap=_has_inventory_gap(dst),
+            )
+            dedup = f"cleartext:{src.id}->{dst.id}:{svc_label}"
+            active_keys.add((dst.id, "CLEARTEXT_OT_ADMIN", dedup))
+            _, created = _upsert_finding(
+                db,
+                organization_id=organization_id,
+                asset_id=dst.id,
+                rule_key="CLEARTEXT_OT_ADMIN",
+                dedup_key=dedup,
+                title=f"Şifresiz OT yönetim protokolü ({svc_label}): {src.ip_address} → {dst.ip_address}",
+                description=(
+                    f"OT varlığı ({dst.ip_address}) üzerinde parola ve yapılandırmayı ağda açık metin olarak "
+                    f"taşıyan {svc_label} (port {port}) trafiği gözlemlendi."
+                ),
+                severity=score_res.severity,
+                score=score_res.score,
+                confidence=0.9,
+                evidence={
+                    "what_observed": f"{src.ip_address} → {dst.ip_address} arasında şifresiz {svc_label} (port {port}) oturumu.",
+                    "why_important": "Telnet, FTP, TFTP ve HTTP yönetim oturumlarındaki parolalar ve PLC konfigürasyon dosyaları ağ dinlemesiyle (MITM) ele geçirilebilir.",
+                    "supporting_data": {
+                        "source_ip": src.ip_address,
+                        "target_ip": dst.ip_address,
+                        "cleartext_service": svc_label,
+                        "target_port": port,
+                        "connection_count": comm.connection_count,
+                    },
+                    "score_breakdown": score_res.breakdown,
+                },
+                recommendation=(
+                    f"Cihaz üzerindeki {svc_label} servisini devre dışı bırakıp SSHv2 / HTTPS / SFTP "
+                    "alternatiflerine geçin; eski donanımsa yönetim VLAN'ında izole edin."
                 ),
                 observed_at=comm.last_seen_at,
                 evaluated_at=now,

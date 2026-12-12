@@ -13,7 +13,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -59,6 +59,11 @@ class TenantContext:
         return ROLE_RANK[self.role] >= ROLE_RANK[minimum]
 
 
+def _bind_rls_org(db: Session, org_id: uuid.UUID) -> None:
+    """PostgreSQL RLS ikinci savunma hattı için işlem-yerel `app.current_org_id` ayarını bağlar."""
+    db.execute(select(func.set_config("app.current_org_id", str(org_id), True)))
+
+
 def get_tenant(
     db: DbSession,
     user: CurrentUser,
@@ -68,9 +73,11 @@ def get_tenant(
         m = db.get(Membership, (x_organization_id, user.id))
         if m is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Bu organizasyona erişim yetkiniz yok")
+        _bind_rls_org(db, m.organization_id)
         return TenantContext(user, m.organization_id, m.role)
     memberships = db.scalars(select(Membership).where(Membership.user_id == user.id).limit(2)).all()
     if len(memberships) == 1:
+        _bind_rls_org(db, memberships[0].organization_id)
         return TenantContext(user, memberships[0].organization_id, memberships[0].role)
     if not memberships:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Herhangi bir organizasyona üyeliğiniz yok")

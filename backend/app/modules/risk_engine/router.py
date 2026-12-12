@@ -119,6 +119,11 @@ class RiskRuleDefinitionOut(BaseModel):
     finding_category: str
     triggering_condition: str
     description: str
+    mitre_tactic_id: str | None = None
+    mitre_tactic_name: str | None = None
+    mitre_technique_id: str | None = None
+    mitre_technique_name: str | None = None
+    description: str
 
 
 class RiskRulesCatalogOut(BaseModel):

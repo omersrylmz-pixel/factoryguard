@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
     login_max_failures: int = 5
     login_lockout_seconds: int = 300
+    retention_days: int = 90
+    enable_background_scheduler: bool = True
+    scheduler_interval_seconds: int = 300
 
     @model_validator(mode="after")
     def _check_production(self):

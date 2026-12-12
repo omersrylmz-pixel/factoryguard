@@ -62,6 +62,35 @@ def authenticate(db: Session, email: str, password: str) -> tuple[User | None, U
     return None, user
 
 
+def is_user_db_locked(db: Session, email: str) -> bool:
+    """PostgreSQL üzerinde kalıcı (yeniden başlatmaya ve çoklu worker'a dayanıklı) giriş kilidi kontrolü."""
+    user = db.scalar(select(User).where(User.email == email.lower()))
+    if user is None or user.locked_until is None:
+        return False
+    lu = user.locked_until if user.locked_until.tzinfo else user.locked_until.replace(tzinfo=UTC)
+    if lu > datetime.now(UTC):
+        return True
+    # Kilit süresi dolduysa sıfırla
+    user.locked_until = None
+    user.failed_login_attempts = 0
+    return False
+
+
+def record_user_login_failure(user: User | None) -> None:
+    """Başarısız giriş denemesini kalıcı olarak kullanıcı kaydına işler; eşik aşılırsa hesabı kilitler."""
+    if user is None:
+        return
+    s = get_settings()
+    user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+    if user.failed_login_attempts >= s.login_max_failures:
+        user.locked_until = datetime.now(UTC) + timedelta(seconds=s.login_lockout_seconds)
+
+
+def clear_user_login_failures(user: User) -> None:
+    user.failed_login_attempts = 0
+    user.locked_until = None
+
+
 def issue_refresh_token(db: Session, user_id: uuid.UUID) -> str:
     raw, digest = new_refresh_token()
     db.add(
