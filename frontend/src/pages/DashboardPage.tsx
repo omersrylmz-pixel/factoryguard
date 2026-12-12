@@ -385,9 +385,13 @@ export default function DashboardPage() {
     edges.length > 0 ? Math.round((approvedFlowsCount / edges.length) * 100) : 100;
   const openRemoteFindings = risks.filter((r) => r.rule_key === "UNAPPROVED_REMOTE_PATH");
   const openCveFindings = risks.filter((r) => r.rule_key === "KNOWN_VULNERABILITY");
-  const remoteAccessCleanPct = openRemoteFindings.length > 0 ? 35 : 100;
-  const cveHygienePct = openCveFindings.length > 0 ? 45 : 95;
-  const peerBenchmarkScore = 64;
+  const remoteAffectedAssets = new Set(openRemoteFindings.map((r) => r.asset_id)).size;
+  const cveAffectedAssets = new Set(openCveFindings.map((r) => r.asset_id)).size;
+  const remoteAccessCleanPct =
+    totalAssets > 0 ? Math.round(((totalAssets - remoteAffectedAssets) / totalAssets) * 100) : 0;
+  const cveHygienePct =
+    totalAssets > 0 ? Math.round(((totalAssets - cveAffectedAssets) / totalAssets) * 100) : 0;
+  const targetBaselineThreshold = 85;
 
   // Radyal Kadran Geometrisi
   const gaugeRadius = 64;
@@ -608,7 +612,7 @@ export default function DashboardPage() {
               : t("Kritik Bulgu Yok", "No Critical Risks")
           }
           badgeTone={highCritRisks > 0 ? "red" : "emerald"}
-          subtext={t("6 deterministik kural aktif", "6 deterministic rules active")}
+          subtext={t("9 deterministik kural aktif", "9 deterministic rules active")}
           icon={
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
@@ -969,8 +973,8 @@ export default function DashboardPage() {
               ) : (
                 <div className="mt-1 w-full rounded-md border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-center text-[11px] dark:border-white/[0.08] dark:bg-[#18181B]">
                   <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
-                    <span>{t("Sektör Ort. (Otomotiv OT)", "Sector Avg (Auto OT)")}</span>
-                    <strong className="text-sky-400 tabular-nums">{peerBenchmarkScore}/100</strong>
+                    <span>{t("Hedef Duruş Eşiği (Politika)", "Target Posture Threshold")}</span>
+                    <strong className="text-sky-400 tabular-nums">{targetBaselineThreshold}/100</strong>
                   </div>
                 </div>
               )}

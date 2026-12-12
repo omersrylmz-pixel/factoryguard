@@ -13,6 +13,22 @@ export interface User {
   id: string;
   email: string;
   full_name: string;
+  mfa_enabled?: boolean;
+}
+
+export interface MfaSetupOut {
+  secret: string;
+  otpauth_uri: string;
+  mfa_enabled: boolean;
+}
+
+export interface MaintenanceRunOut {
+  organization_id: string;
+  retention_days: number;
+  cutoff_iso: string;
+  observations_purged: number;
+  audit_logs_purged: number;
+  risk_evaluation: Record<string, number>;
 }
 
 export interface MeResponse {
@@ -220,7 +236,10 @@ export type RiskRuleKey =
   | "UNEXPECTED_COMMUNICATION"
   | "UNAPPROVED_REMOTE_PATH"
   | "KNOWN_VULNERABILITY"
-  | "ASSET_NOT_SEEN";
+  | "ASSET_NOT_SEEN"
+  | "PURDUE_VIOLATION"
+  | "CLEARTEXT_OT_ADMIN"
+  | "DANGEROUS_OT_COMMAND";
 
 export interface RiskFinding {
   id: string;
@@ -303,6 +322,16 @@ export interface RiskRuleDefinition {
   finding_category: string;
   triggering_condition: string;
   description: string;
+  mitre_tactic_id?: string | null;
+  mitre_tactic_name?: string | null;
+  mitre_technique_id?: string | null;
+  mitre_technique_name?: string | null;
+}
+
+export interface KevSeedOut {
+  inserted: number;
+  existing: number;
+  total_catalog: number;
 }
 
 export interface RiskRulesCatalog {
@@ -346,6 +375,23 @@ export interface CommunicationGraph {
   edges: CommunicationEdge[];
 }
 
+export interface Iec62443Requirement {
+  code: string;
+  title_tr: string;
+  title_en: string;
+  score: number;
+  formula: string;
+  evidence_tr: string;
+  evidence_en: string;
+}
+
+export interface Iec62443Readiness {
+  overall_readiness_pct: number;
+  disclaimer_tr: string;
+  disclaimer_en: string;
+  requirements: Iec62443Requirement[];
+}
+
 export interface ReportSummary {
   generated_at: string;
   organization_id: string;
@@ -370,6 +416,7 @@ export interface ReportSummary {
   };
   communications: {
     total_flows: number;
+    approved_flows?: number;
     cross_zone_flows: number;
     protocols: Record<string, number>;
   };
@@ -379,5 +426,13 @@ export interface ReportSummary {
     offline: number;
     revoked: number;
   };
+  iec62443?: Iec62443Readiness;
 }
+
+export interface SiemPushOut {
+  mode: "udp_syslog" | "webhook";
+  events_pushed: number;
+  target: string;
+}
+
 

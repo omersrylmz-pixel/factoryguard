@@ -10,6 +10,7 @@ export default function LoginPage() {
   const { lang, setLang, theme, toggleTheme, t } = useLang();
   const [email, setEmail] = useState("admin@factoryguard.com");
   const [password, setPassword] = useState("FactoryGuard2026!");
+  const [totpCode, setTotpCode] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
@@ -20,7 +21,7 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
+      await login(email, password, totpCode.trim() || undefined);
     } catch (err) {
       setError(err);
     } finally {
@@ -154,6 +155,17 @@ export default function LoginPage() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+              />
+            </Field>
+            <Field label={t("MFA / TOTP Kodu (Etkinse 6 Hane)", "MFA / TOTP Code (6 Digits if Enabled)")}>
+              <Input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder={t("Örn: 123456 (MFA kapalıysa boş bırakın)", "e.g. 123456 (leave blank if MFA off)")}
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
               />
             </Field>
             <ErrorBox error={error} />

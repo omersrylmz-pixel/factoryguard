@@ -36,9 +36,10 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api } from "../services/api";
+import { downloadJsonFile, downloadTextFile } from "../utils/download";
+import { buildFirewallRules, type FirewallVendor } from "../utils/firewallPolicy";
 import type {
   BaselineApproveResult,
-  CommunicationEdge,
   CommunicationGraph,
   GraphNode,
   Site,
@@ -46,7 +47,6 @@ import type {
 
 type LayoutMode = "purdue" | "hub" | "ring";
 type PurdueTier = "L3" | "L2" | "L1";
-type FirewallVendor = "fortigate" | "paloalto" | "cisco" | "nftables";
 
 function inferPurdueTier(node: GraphNode): PurdueTier {
   if (["server", "network_device", "computer"].includes(node.asset_type)) {
@@ -243,114 +243,7 @@ const NODE_TYPES = {
   industrialDevice: IndustrialDeviceNode,
 };
 
-function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallVendor): string {
-  const approved = edges.filter((e) => e.is_baseline_approved);
-  const targetEdges = approved.length > 0 ? approved : edges;
-
-  if (targetEdges.length === 0) {
-    return "# No communication flows available to generate conduit policy.";
-  }
-
-  if (vendor === "fortigate") {
-    const lines = [
-      "# FactoryGuard Lite — IEC 62443 Conduit Policy (FortiOS / FortiGate Rugged)",
-      "config firewall policy",
-    ];
-    targetEdges.forEach((e, idx) => {
-      const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-      const port = e.target_port ?? 502;
-      lines.push(
-        `    edit ${100 + idx}`,
-        `        set name "OT_CONDUIT_${proto}_${port}_${idx + 1}"`,
-        `        set srcintf "ot-zone-src"`,
-        `        set dstintf "ot-zone-dst"`,
-        `        set srcaddr "${e.source_ip ?? e.source_label}"`,
-        `        set dstaddr "${e.target_ip ?? e.target_label}"`,
-        `        set action accept`,
-        `        set schedule "always"`,
-        `        set service "${proto}_TCP_${port}"`,
-        `        set logtraffic all`,
-        `        set comments "Baseline flow: ${e.source_label} -> ${e.target_label} (${proto}:${port})"`,
-        `    next`,
-      );
-    });
-    lines.push(
-      "    edit 999",
-      '        set name "OT_DEFAULT_DENY_UNAPPROVED"',
-      '        set srcintf "any"',
-      '        set dstintf "any"',
-      '        set srcaddr "all"',
-      '        set dstaddr "all"',
-      "        set action deny",
-      "        set logtraffic all",
-      "    next",
-      "end",
-    );
-    return lines.join("\n");
-  }
-
-  if (vendor === "paloalto") {
-    const lines = [
-      "# FactoryGuard Lite — IEC 62443 Conduit Policy (Palo Alto Networks PAN-OS)",
-    ];
-    targetEdges.forEach((e, idx) => {
-      const proto = e.protocol.replace(/\?+$/, "").toLowerCase();
-      const port = e.target_port ?? 502;
-      const ruleName = `OT-CONDUIT-${idx + 1}-${proto.toUpperCase()}`;
-      lines.push(
-        `set rulebase security rules ${ruleName} from OT-L2-SUPERVISORY to OT-L1-CONTROL`,
-        `set rulebase security rules ${ruleName} source ${e.source_ip ?? "any"} destination ${e.target_ip ?? "any"}`,
-        `set rulebase security rules ${ruleName} application ${proto} service service-tcp-${port} action allow log-end yes`,
-      );
-    });
-    lines.push(
-      "set rulebase security rules OT-CONDUIT-DEFAULT-DENY from any to any source any destination any application any service any action deny log-end yes",
-    );
-    return lines.join("\n");
-  }
-
-  if (vendor === "cisco") {
-    const lines = [
-      "! FactoryGuard Lite — IEC 62443 Conduit ACL (Cisco Industrial Ethernet / IOS-XE)",
-      "ip access-list extended OT_PURDUE_CONDUIT_ACL",
-    ];
-    targetEdges.forEach((e) => {
-      const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-      const port = e.target_port ?? 502;
-      const src = e.source_ip ? `host ${e.source_ip}` : "any";
-      const dst = e.target_ip ? `host ${e.target_ip}` : "any";
-      lines.push(
-        ` remark Allow ${proto} from ${e.source_label} to ${e.target_label}`,
-        ` permit tcp ${src} ${dst} eq ${port}`,
-      );
-    });
-    lines.push(" remark Block all unapproved cross-zone OT traffic", " deny ip any any log");
-    return lines.join("\n");
-  }
-
-  const lines = [
-    "# FactoryGuard Lite — IEC 62443 Conduit Ruleset (Linux nftables)",
-    "table inet factoryguard_ot_conduit {",
-    "  chain forward {",
-    "    type filter hook forward priority 0; policy drop;",
-    "    ct state established,related accept",
-  ];
-  targetEdges.forEach((e) => {
-    const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-    const port = e.target_port ?? 502;
-    const src = e.source_ip ?? "0.0.0.0/0";
-    const dst = e.target_ip ?? "0.0.0.0/0";
-    lines.push(
-      `    ip saddr ${src} ip daddr ${dst} tcp dport ${port} accept comment "${proto}: ${e.source_label} -> ${e.target_label}"`,
-    );
-  });
-  lines.push(
-    '    log prefix "[FG-OT-CONDUIT-DROP] " flags all counter drop',
-    "  }",
-    "}",
-  );
-  return lines.join("\n");
-}
+export { buildFirewallRules };
 
 export default function NetworkPage() {
   const { activeOrg, canEditAssets } = useAuth();
@@ -725,15 +618,7 @@ export default function NetworkPage() {
       nftables: "nft",
     };
     const filename = `factoryguard-conduit-${fwVendor}.${extMap[fwVendor]}`;
-    const blob = new Blob([generatedFirewallConfig], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadTextFile(filename, generatedFirewallConfig);
   }
 
   function handleExportTopologyJson() {
@@ -752,17 +637,7 @@ export default function NetworkPage() {
       nodes,
       edges,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "factoryguard-topology-snapshot.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJsonFile("factoryguard-topology-snapshot.json", payload);
   }
 
   return (
@@ -938,15 +813,34 @@ export default function NetworkPage() {
                   {v.label}
                 </Button>
               ))}
-              <Button size="sm" variant="outline" onClick={handleCopyFirewallRules}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={approvedCount === 0}
+                onClick={handleCopyFirewallRules}
+              >
                 {fwCopied ? t("✓ Kopyalandı", "✓ Copied") : t("Kuralları Kopyala", "Copy Rules")}
               </Button>
-              <Button size="sm" variant="secondary" onClick={handleDownloadFirewallRules}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={approvedCount === 0}
+                onClick={handleDownloadFirewallRules}
+              >
                 {t("↓ Kural Dosyasını İndir", "↓ Download Config")}
               </Button>
             </div>
           }
         >
+          {approvedCount === 0 && (
+            <div className="mb-3 rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+              <strong>{t("Sıfır-Güven Kilidi Aktif:", "Zero-Trust Safety Lock Active:")}</strong>{" "}
+              {t(
+                "Henüz baseline olarak onaylanmış hiçbir iletişim akışı yok. Doğrulanmamış veya kötü niyetli trafiğin yanlışlıkla izin listesine alınmasını önlemek için önce bilinen güvenli akışları onaylayın.",
+                "There are currently 0 baseline-approved flows. Approve verified OT flows before generating allowlist firewall rules to avoid allowlisting unauthorized traffic.",
+              )}
+            </div>
+          )}
           <pre className="max-h-64 overflow-auto rounded-[6px] border border-[#1E293B] bg-[#070B14] p-4 font-mono text-xs leading-relaxed text-sky-300 select-all">
             {generatedFirewallConfig}
           </pre>

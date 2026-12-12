@@ -23,6 +23,7 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api } from "../services/api";
+import { downloadJsonFile } from "../utils/download";
 import type { AssetDetail, AssetType, Criticality, Sensor, Site, Zone } from "../types/api";
 
 type DetailTab = "overview" | "risks" | "communications" | "observations" | "identifiers" | "edit";
@@ -220,18 +221,8 @@ export default function AssetDetailPage() {
       observations,
       risk_findings,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const slug = (asset.ip_address || asset.hostname || asset.id).replace(/[^a-zA-Z0-9._-]+/g, "_");
-    a.href = url;
-    a.download = `factoryguard-asset-${slug}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJsonFile(`factoryguard-asset-${slug}.json`, payload);
   }
 
   return (

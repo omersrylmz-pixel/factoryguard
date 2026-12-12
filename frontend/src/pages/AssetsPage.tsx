@@ -25,6 +25,7 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api, apiDownload } from "../services/api";
+import { downloadJsonFile } from "../utils/download";
 import type {
   Asset,
   AssetBulkVerifyResult,
@@ -246,17 +247,7 @@ export default function AssetsPage() {
         last_seen_at: a.last_seen_at,
       })),
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "factoryguard-assets-filtered.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJsonFile("factoryguard-assets-filtered.json", payload);
   }
 
   return (

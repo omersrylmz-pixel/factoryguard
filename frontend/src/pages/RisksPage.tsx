@@ -20,6 +20,7 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { bi, useLang } from "../i18n";
 import { api } from "../services/api";
+import { downloadJsonFile } from "../utils/download";
 import type {
   Criticality,
   Page,
@@ -30,6 +31,7 @@ import type {
   RiskRulesCatalog,
   RiskStatus,
   VulnerabilityCatalogItem,
+  KevSeedOut,
 } from "../types/api";
 
 export const RISK_STATUS_LABEL: Record<RiskStatus, string> = bi({
@@ -47,6 +49,9 @@ export const RISK_RULE_LABEL: Record<RiskRuleKey, string> = bi({
   UNAPPROVED_REMOTE_PATH: ["UNAPPROVED_REMOTE_PATH · Onaylanmamış Uzaktan Erişim", "UNAPPROVED_REMOTE_PATH · Unapproved Remote Access"],
   KNOWN_VULNERABILITY: ["KNOWN_VULNERABILITY · Bilinen Güvenlik Açığı", "KNOWN_VULNERABILITY · Known Vulnerability"],
   ASSET_NOT_SEEN: ["ASSET_NOT_SEEN · Uzun Süredir Gözlemlenmeyen Cihaz", "ASSET_NOT_SEEN · Device Not Seen Recently"],
+  PURDUE_VIOLATION: ["PURDUE_VIOLATION · Purdue Katman Atlama İhlali (L3→L1)", "PURDUE_VIOLATION · Purdue Layer Bypass (L3→L1)"],
+  CLEARTEXT_OT_ADMIN: ["CLEARTEXT_OT_ADMIN · Şifresiz OT Yönetim Protokolü", "CLEARTEXT_OT_ADMIN · Cleartext OT Admin Protocol"],
+  DANGEROUS_OT_COMMAND: ["DANGEROUS_OT_COMMAND · Kritik OT Yazma/Durdurma Komutu", "DANGEROUS_OT_COMMAND · Dangerous OT Write/Stop Command"],
 });
 
 function statusTone(st: RiskStatus): "red" | "amber" | "teal" | "emerald" | "slate" {
@@ -166,6 +171,16 @@ export default function RisksPage() {
     },
   });
 
+  const seedKevMut = useMutation({
+    mutationFn: () => api<KevSeedOut>("/vulnerabilities/seed-kev", { method: "POST" }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["vulnerabilities-catalog", activeOrg?.id] }),
+        qc.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
+      ]);
+    },
+  });
+
   const evalMut = useMutation({
     mutationFn: () => api<Record<string, number>>("/risks/evaluate", { method: "POST" }),
     onSuccess: async () => {
@@ -271,17 +286,7 @@ export default function RisksPage() {
         last_seen_at: f.last_seen_at,
       })),
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "factoryguard-risks-filtered.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJsonFile("factoryguard-risks-filtered.json", payload);
   }
 
   return (
@@ -462,61 +467,20 @@ export default function RisksPage() {
           </div>
         }
       >
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-          {(
-            [
-              {
-                tacticId: "TA0108",
-                tactic: t("İlk Erişim", "Initial Access"),
-                techId: "T0886",
-                techName: t("Uzaktan Servisler (RDP/SSH)", "Remote Services (RDP/SSH)"),
-                ruleKey: "UNAPPROVED_REMOTE_PATH" as RiskRuleKey,
-              },
-              {
-                tacticId: "TA0102",
-                tactic: t("Ağ Keşfi", "Discovery"),
-                techId: "T0846",
-                techName: t("Yeni Saha Cihazı Keşfi", "Remote System Discovery"),
-                ruleKey: "NEW_ASSET" as RiskRuleKey,
-              },
-              {
-                tacticId: "TA0100",
-                tactic: t("Veri Toplama", "Collection"),
-                techId: "T0802",
-                techName: t("Doğrulanmamış OT Protokolü", "Automated OT Collection"),
-                ruleKey: "UNKNOWN_OT_ASSET" as RiskRuleKey,
-              },
-              {
-                tacticId: "TA0109",
-                tactic: t("Yanal Hareket", "Lateral Movement"),
-                techId: "T0867",
-                techName: t("Bölgeler Arası Yetkisiz Akış", "Cross-Zone Lateral Flow"),
-                ruleKey: "UNEXPECTED_COMMUNICATION" as RiskRuleKey,
-              },
-              {
-                tacticId: "TA0106",
-                tactic: t("Proses Kontrol İhlali", "Impair Process Control"),
-                techId: "T0855",
-                techName: t("Bilinen Firmware Açığı (CVE)", "Exploit Firmware CVE"),
-                ruleKey: "KNOWN_VULNERABILITY" as RiskRuleKey,
-              },
-              {
-                tacticId: "TA0107",
-                tactic: t("Yanıt Fonksiyonu Kaybı", "Inhibit Response Function"),
-                techId: "T0816",
-                techName: t("Cihaz Telemetri Kesintisi", "Device Telemetry Loss"),
-                ruleKey: "ASSET_NOT_SEEN" as RiskRuleKey,
-              },
-            ] as const
-          ).map((m) => {
-            const count = findings.filter((f) => f.rule_key === m.ruleKey).length;
-            const isSelected = ruleFilter === m.ruleKey;
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {(rulesCatalogQuery.data?.rules ?? []).map((rule) => {
+            const tacticId = rule.mitre_tactic_id ?? "TA0100";
+            const tactic = rule.mitre_tactic_name ?? rule.finding_category;
+            const techId = rule.mitre_technique_id ?? rule.rule_id;
+            const techName = rule.mitre_technique_name ?? rule.name;
+            const count = findings.filter((f) => f.rule_key === rule.rule_key).length;
+            const isSelected = ruleFilter === rule.rule_key;
             const hasAlerts = count > 0;
             return (
               <button
-                key={m.tacticId}
+                key={rule.rule_key}
                 type="button"
-                onClick={() => setRuleFilter((cur) => (cur === m.ruleKey ? "" : m.ruleKey))}
+                onClick={() => setRuleFilter((cur) => (cur === rule.rule_key ? "" : rule.rule_key))}
                 className={`group flex cursor-pointer flex-col justify-between rounded-[6px] border p-3 text-left transition-all ${
                   isSelected
                     ? "border-[#2563EB] bg-[#2563EB]/12 ring-2 ring-[#2563EB]/30 dark:border-[#38BDF8] dark:bg-[#2563EB]/20"
@@ -528,7 +492,7 @@ export default function RisksPage() {
                 <div>
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-mono text-[10px] font-bold text-sky-600 dark:text-sky-400">
-                      {m.tacticId}
+                      {tacticId} · {rule.rule_id}
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
@@ -540,14 +504,14 @@ export default function RisksPage() {
                       {count} {t("bulgu", "hits")}
                     </span>
                   </div>
-                  <div className="mt-1 text-xs font-bold text-[#1C2434]">{m.tactic}</div>
+                  <div className="mt-1 text-xs font-bold text-[#1C2434]">{tactic}</div>
                 </div>
                 <div className="mt-2.5 border-t border-[#E2E8F0] pt-2 dark:border-[#1E293B]">
                   <div className="font-mono text-[10px] font-bold text-[#64748B]">
-                    {m.techId} · {m.ruleKey}
+                    {techId} · {rule.rule_key}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[#1C2434]" title={m.techName}>
-                    {m.techName}
+                  <div className="mt-0.5 truncate text-[11px] text-[#1C2434]" title={techName}>
+                    {techName}
                   </div>
                 </div>
               </button>
@@ -615,32 +579,45 @@ export default function RisksPage() {
                       "Add New Industrial CVE Advisory & Scan Inventory",
                     )}
                   </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setCveId("CVE-2023-28489");
-                      setCveVendor("Siemens");
-                      setCveProduct("SIMATIC HMI Comfort");
-                      setCveVersion("17.0.0");
-                      setCveCvss("8.8");
-                      setCveDesc(
-                        t(
-                          "Siemens SIMATIC HMI Comfort panellerinde kimlik doğrulama atlama ve uzaktan kod çalıştırma zafiyeti.",
-                          "Authentication bypass and remote code execution vulnerability in Siemens SIMATIC HMI Comfort panels.",
-                        ),
-                      );
-                      setCveRec(
-                        t(
-                          "TIA Portal üzerinden HMI firmware sürümünü V17.0.0.6 veya üstüne güncelleyin ve mühendislik erişimini kısıtlayın.",
-                          "Update HMI firmware to V17.0.0.6 or later via TIA Portal and restrict engineering access.",
-                        ),
-                      );
-                    }}
-                  >
-                    {t("Örnek Siemens HMI CVE Doldur", "Fill Sample Siemens HMI CVE")}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={seedKevMut.isPending}
+                      onClick={() => seedKevMut.mutate()}
+                    >
+                      {seedKevMut.isPending
+                        ? t("KEV Yükleniyor…", "Seeding KEV…")
+                        : t("+ CISA KEV / ICS-CERT Yükle", "+ Load CISA KEV / ICS-CERT")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setCveId("CVE-2023-28489");
+                        setCveVendor("Siemens");
+                        setCveProduct("SIMATIC HMI Comfort");
+                        setCveVersion("<17.0.0.6");
+                        setCveCvss("8.8");
+                        setCveDesc(
+                          t(
+                            "Siemens SIMATIC HMI Comfort panellerinde kimlik doğrulama atlama ve uzaktan kod çalıştırma zafiyeti.",
+                            "Authentication bypass and remote code execution vulnerability in Siemens SIMATIC HMI Comfort panels.",
+                          ),
+                        );
+                        setCveRec(
+                          t(
+                            "TIA Portal üzerinden HMI firmware sürümünü V17.0.0.6 veya üstüne güncelleyin ve mühendislik erişimini kısıtlayın.",
+                            "Update HMI firmware to V17.0.0.6 or later via TIA Portal and restrict engineering access.",
+                          ),
+                        );
+                      }}
+                    >
+                      {t("Örnek Siemens HMI CVE Doldur", "Fill Sample Siemens HMI CVE")}
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">

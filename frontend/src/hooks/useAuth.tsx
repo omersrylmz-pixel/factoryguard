@@ -12,7 +12,7 @@ interface AuthState {
   activeOrg: OrgMembership | null;
   canAdmin: boolean;
   canEditAssets: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   setActiveOrg: (id: string) => void;
   reloadMe: () => Promise<void>;
@@ -53,8 +53,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [apply, reset]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const data = await api<TokenResponse>("/auth/login", { method: "POST", body: { email, password } });
+    async (email: string, password: string, totpCode?: string) => {
+      const data = await api<TokenResponse>("/auth/login", {
+        method: "POST",
+        body: totpCode ? { email, password, totp_code: totpCode } : { email, password },
+      });
       setAccessToken(data.access_token);
       qc.clear();
       apply(data);

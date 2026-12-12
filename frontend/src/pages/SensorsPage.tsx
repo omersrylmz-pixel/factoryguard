@@ -26,7 +26,8 @@ import {
 } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
-import { api } from "../services/api";
+import { api, apiBinaryUpload } from "../services/api";
+import { downloadJsonFile } from "../utils/download";
 import type {
   CommunicationGraph,
   Sensor,
@@ -35,19 +36,6 @@ import type {
   SensorUploadAnalyzeResult,
   Site,
 } from "../types/api";
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const commaIdx = result.indexOf(",");
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error("File read failed"));
-    reader.readAsDataURL(file);
-  });
-}
 
 const SUPPORTED_PROTOCOLS = [
   "MODBUS",
@@ -157,12 +145,18 @@ export default function SensorsPage() {
   const analyzeUploadMut = useMutation({
     mutationFn: (args: {
       sensorId: string;
-      body: { filename?: string; content_base64?: string; sample?: string };
+      file?: File;
+      body?: { sample?: string };
     }) =>
-      api<SensorUploadAnalyzeResult>(`/sensors/${args.sensorId}/analyze-upload`, {
-        method: "POST",
-        body: args.body,
-      }),
+      args.file
+        ? apiBinaryUpload<SensorUploadAnalyzeResult>(
+            `/sensors/${args.sensorId}/analyze-stream`,
+            args.file,
+          )
+        : api<SensorUploadAnalyzeResult>(`/sensors/${args.sensorId}/analyze-upload`, {
+            method: "POST",
+            body: args.body ?? {},
+          }),
     onSuccess: async (res) => {
       setUploadResult(res);
       setSelectedFile(null);
@@ -232,7 +226,7 @@ export default function SensorsPage() {
     }
   }
 
-  async function handleFileUpload(e: FormEvent) {
+  function handleFileUpload(e: FormEvent) {
     e.preventDefault();
     if (!effectiveUploadSensorId) return;
     if (!selectedFile) {
@@ -240,10 +234,9 @@ export default function SensorsPage() {
       handleSampleAnalyze("multi-ot-pcap");
       return;
     }
-    const b64 = await fileToBase64(selectedFile);
     analyzeUploadMut.mutate({
       sensorId: effectiveUploadSensorId,
-      body: { filename: selectedFile.name, content_base64: b64 },
+      file: selectedFile,
     });
   }
 
@@ -549,30 +542,13 @@ export default function SensorsPage() {
                     is_baseline_approved: e.is_baseline_approved,
                     last_seen_at: e.last_seen_at,
                   }));
-                const blob = new Blob(
-                  [
-                    JSON.stringify(
-                      {
-                        captured_at: new Date().toISOString(),
-                        filter_protocol: streamProtoFilter,
-                        filter_query: streamSearch || null,
-                        total_flows: snapshot.length,
-                        flows: snapshot,
-                      },
-                      null,
-                      2,
-                    ),
-                  ],
-                  { type: "application/json;charset=utf-8" },
-                );
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "factoryguard-span-stream.json";
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
+                downloadJsonFile("factoryguard-span-stream.json", {
+                  captured_at: new Date().toISOString(),
+                  filter_protocol: streamProtoFilter,
+                  filter_query: streamSearch || null,
+                  total_flows: snapshot.length,
+                  flows: snapshot,
+                });
               }}
             >
               {t("↓ JSON", "↓ JSON")}
@@ -601,11 +577,15 @@ export default function SensorsPage() {
             <span>
               span0 (PROMISC · 0 TX) · FILTER:{" "}
               <strong className="text-zinc-900 dark:text-zinc-200">{streamProtoFilter}</strong>
+              {" · "}
+              <span className="text-amber-500 dark:text-amber-400">
+                {t("AKIŞ ÖZETİ & L7 ŞABLON ÖNİZLEME", "FLOW SUMMARY & L7 TEMPLATE PREVIEW")}
+              </span>
             </span>
           </span>
           <span className="tabular-nums">
-            {streamPaused ? t("DURAKLATILDI", "PAUSED") : t("CANLI", "LIVE")} ·{" "}
-            {edges.length * 14 + streamTick * 3} pkts
+            {streamPaused ? t("DURAKLATILDI", "PAUSED") : t("OTO-DÖNGÜ", "AUTO-CYCLE")} ·{" "}
+            {edges.length} {t("akış", "flows")} · {totalPacketsOrConns} {t("oturum", "sessions")}
           </span>
         </div>
 
@@ -614,8 +594,8 @@ export default function SensorsPage() {
           <table className="w-full text-left font-mono text-xs">
             <thead className="border-b border-zinc-200 bg-zinc-50/50 text-[10.5px] font-semibold text-zinc-500 uppercase dark:border-zinc-800/80 dark:bg-[#111113] dark:text-zinc-400">
               <tr className="h-8">
-                <th className="py-1.5 px-3 whitespace-nowrap">{t("Zaman", "Time")}</th>
-                <th className="py-1.5 px-3 whitespace-nowrap">Frame #</th>
+                <th className="py-1.5 px-3 whitespace-nowrap">{t("Son Görülme", "Last Seen")}</th>
+                <th className="py-1.5 px-3 whitespace-nowrap">{t("Oturum", "Sessions")}</th>
                 <th className="py-1.5 px-3 whitespace-nowrap">{t("Protokol", "Protocol")}</th>
                 <th className="py-1.5 px-3 whitespace-nowrap">
                   {t("Kaynak IP → Hedef IP", "Source IP → Target IP")}
@@ -690,7 +670,6 @@ export default function SensorsPage() {
                                                       : p === "CODESYS"
                                                         ? "CODESYS V3 Block Driver · Magic=0x000117E8 Runtime Service Call [TCP:11740]"
                                                         : `${p} Session Frame · Ack=1 · Win=64240`;
-                  const seqNum = 1000 + ((streamTick + idx) % 8999);
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
                     ? new Date(e.last_seen_at).toLocaleTimeString("tr-TR", {
@@ -698,7 +677,7 @@ export default function SensorsPage() {
                         minute: "2-digit",
                         second: "2-digit",
                       })
-                    : "02:19:04";
+                    : "—";
 
                   return (
                     <tr
@@ -717,7 +696,7 @@ export default function SensorsPage() {
                         {timeStr}
                       </td>
                       <td className="py-1.5 px-3 whitespace-nowrap text-zinc-500 tabular-nums dark:text-zinc-400">
-                        #{seqNum}
+                        {e.connection_count}x
                       </td>
                       <td className="py-1.5 px-3 whitespace-nowrap">
                         <span className="rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
@@ -876,10 +855,15 @@ export default function SensorsPage() {
 
                   <div className="rounded-md border border-white/[0.08] bg-[#111113] p-3 font-mono text-[11px] leading-relaxed text-zinc-300 lg:col-span-5">
                     <div className="mb-1.5 flex items-center justify-between border-b border-white/[0.06] pb-1 text-[10px] text-zinc-400">
-                      <span>HEX / ASCII PAYLOAD ({hexLines.length * 16} B)</span>
+                      <span>
+                        {t(
+                          "REFERANS L7 ÇERÇEVE ŞABLONU (HAM PAYLOAD SAKLANMAZ)",
+                          "REFERENCE L7 FRAME TEMPLATE (NO RAW PAYLOAD STORED)",
+                        )}
+                      </span>
                       <CopyButton
                         value={hexLines.join("\n")}
-                        label={t("Hex dökümünü kopyala", "Copy Hex dump")}
+                        label={t("Şablon Hex dökümünü kopyala", "Copy template Hex dump")}
                       />
                     </div>
                     <pre className="overflow-x-auto select-all">{hexLines.join("\n")}</pre>
@@ -924,14 +908,14 @@ export default function SensorsPage() {
         />
       </div>
 
-      {/* Yeni Sensör Token Uyarısı */}
+      {/* Yeni Sensör Token Uyarısı & 7/24 Sürekli İzleme Servisi (sensor.cli watch) */}
       {enrolledToken && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+        <div className="space-y-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
           <div className="flex items-center justify-between">
             <span className="font-semibold">
               {t(
-                `"${enrolledToken.name}" sensörü kaydedildi — API Anahtarını Şimdi Kopyalayın`,
-                `Sensor "${enrolledToken.name}" enrolled — Copy API Token Now`,
+                `"${enrolledToken.name}" sensörü kaydedildi — API Anahtarını ve 7/24 Daemon Komutunu Kopyalayın`,
+                `Sensor "${enrolledToken.name}" enrolled — Copy API Token & 24/7 Daemon Command`,
               )}
             </span>
             <button
@@ -942,9 +926,26 @@ export default function SensorsPage() {
               {t("Kapat", "Dismiss")}
             </button>
           </div>
-          <pre className="mt-2 overflow-x-auto rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-100 select-all">
+          <pre className="overflow-x-auto rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-100 select-all">
             {enrolledToken.token}
           </pre>
+          <div className="rounded-md border border-white/[0.08] bg-[#111113] p-2.5 font-mono text-[11px] text-emerald-400">
+            <div className="mb-1 flex items-center justify-between text-[10px] text-zinc-400">
+              <span>
+                {t(
+                  "7/24 SÜREKLİ ZEEK / PCAP SPOOL İZLEME SERVİSİ (systemd uyumlu)",
+                  "24/7 CONTINUOUS ZEEK / PCAP SPOOL WATCH DAEMON (systemd ready)",
+                )}
+              </span>
+              <CopyButton
+                value={`FG_SENSOR_TOKEN="${enrolledToken.token}" python -m sensor.cli watch --logs /var/log/zeek/current --pcap-spool /var/spool/factoryguard/pcap --sensor-id ${selectedSensorId ?? "<SENSOR_ID>"} --api-url ${window.location.origin} --interval 15`}
+                label={t("Daemon komutunu kopyala", "Copy daemon command")}
+              />
+            </div>
+            <pre className="overflow-x-auto select-all">
+              {`FG_SENSOR_TOKEN="${enrolledToken.token}" python -m sensor.cli watch --logs /var/log/zeek/current --pcap-spool /var/spool/factoryguard/pcap --sensor-id ${selectedSensorId ?? "<SENSOR_ID>"} --api-url ${window.location.origin} --interval 15`}
+            </pre>
+          </div>
         </div>
       )}
 

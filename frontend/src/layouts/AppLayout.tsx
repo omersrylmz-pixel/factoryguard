@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { CommandPalette } from "../components/CommandPalette";
-import { StaggerStage, useLenisSmoothScroll } from "../components/reactBits";
+import { StaggerStage } from "../components/reactBits";
 import { CriticalityBadge, ROLE_LABEL, formatDate } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
@@ -96,8 +96,6 @@ export default function AppLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
-  const scrollWrapperRef = useRef<HTMLDivElement>(null);
-  useLenisSmoothScroll(scrollWrapperRef);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -290,11 +288,8 @@ export default function AppLayout() {
         </div>
       </aside>
 
-      {/* Sağ İçerik Sütunu: TailAdmin Üst Beyaz Header + Ana İçerik Tuvali (Lenis Smooth Scroll) */}
-      <div
-        ref={scrollWrapperRef}
-        className="relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
-      >
+      {/* Sağ İçerik Sütunu: Üst Başlık Çubuğu + Doğal (Native) Kaydırmalı Ana İçerik Tuvali */}
+      <div className="relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto">
         <div className="flex min-h-full flex-col">
         {/* Keskin Endüstriyel Üst Başlık Çubuğu (Topbar) */}
         <header className="sticky top-0 z-30 flex h-13 w-full items-center justify-between gap-4 border-b border-zinc-200 bg-white px-5 dark:border-white/[0.08] dark:bg-[#111113] print:hidden">

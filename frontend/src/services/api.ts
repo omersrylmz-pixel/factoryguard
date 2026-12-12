@@ -147,3 +147,45 @@ export async function apiDownload(path: string, fallbackFilename: string, retry 
   URL.revokeObjectURL(url);
 }
 
+/** Base64 şişmesi olmadan ham ikili PCAP / Zeek log dosyasını akışlı (octet-stream) gönderir. */
+export async function apiBinaryUpload<T>(path: string, file: File, retry = true): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/octet-stream",
+    "X-Filename": encodeURIComponent(file.name),
+  };
+  if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  const org = localStorage.getItem(ACTIVE_ORG_KEY);
+  if (org) headers["X-Organization-ID"] = org;
+
+  const sep = path.includes("?") ? "&" : "?";
+  const fullPath = `${BASE}${path}${sep}filename=${encodeURIComponent(file.name)}`;
+
+  let res: Response;
+  try {
+    res = await fetch(fullPath, {
+      method: "POST",
+      headers,
+      body: file,
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError(0, "Sunucuya ulaşılamıyor. Backend çalışıyor mu?");
+  }
+
+  if (res.status === 401 && retry && !path.startsWith("/auth/")) {
+    if (await refreshSession()) return apiBinaryUpload<T>(path, file, false);
+    onUnauthorized();
+  }
+  if (!res.ok) {
+    let detail: unknown;
+    try {
+      detail = (await res.json()).detail;
+    } catch {
+      /* gövde JSON değil */
+    }
+    throw new ApiError(res.status, formatDetail(detail, res.status));
+  }
+  return (await res.json()) as T;
+}
+
+

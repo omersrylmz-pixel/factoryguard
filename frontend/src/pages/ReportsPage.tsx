@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   ASSET_TYPE_LABEL,
@@ -9,6 +9,7 @@ import {
   CriticalityBadge,
   ErrorBox,
   Field,
+  Input,
   PageHeader,
   Select,
   StatCard,
@@ -17,12 +18,14 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { bi, useLang } from "../i18n";
 import { api, apiDownload } from "../services/api";
+import { downloadCsvFile } from "../utils/download";
 import type {
   AssetType,
   Criticality,
   ReportSummary,
   RiskRuleKey,
   RiskStatus,
+  SiemPushOut,
   Site,
   Zone,
 } from "../types/api";
@@ -34,6 +37,9 @@ const RULE_LABELS: Record<RiskRuleKey, string> = bi({
   UNAPPROVED_REMOTE_PATH: ["Onaysız Uzaktan Erişim", "Unapproved Remote Access"],
   KNOWN_VULNERABILITY: ["Doğrulanmış Zafiyet (CVE)", "Verified Vulnerability (CVE)"],
   ASSET_NOT_SEEN: ["Uzun Süredir Gözlemlenmeyen Cihaz", "Device Not Seen Recently"],
+  PURDUE_VIOLATION: ["Purdue Katman Atlama İhlali (L3→L1)", "Purdue Layer Bypass (L3→L1)"],
+  CLEARTEXT_OT_ADMIN: ["Şifresiz OT Yönetim Protokolü", "Cleartext OT Admin Protocol"],
+  DANGEROUS_OT_COMMAND: ["Kritik OT Yazma/Durdurma Komutu", "Dangerous OT Write/Stop Command"],
 });
 
 const STATUS_LABELS: Record<RiskStatus, string> = bi({
@@ -45,9 +51,28 @@ const STATUS_LABELS: Record<RiskStatus, string> = bi({
 });
 
 export default function ReportsPage() {
-  const { activeOrg } = useAuth();
+  const { activeOrg, canAdmin } = useAuth();
   const { t } = useLang();
   const [siteId, setSiteId] = useState("");
+
+  // Canlı SIEM Syslog / Webhook iletimi
+  const [siemMode, setSiemMode] = useState<"udp_syslog" | "webhook">("udp_syslog");
+  const [syslogHost, setSyslogHost] = useState("127.0.0.1");
+  const [syslogPort, setSyslogPort] = useState("514");
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [siemPushResult, setSiemPushResult] = useState<SiemPushOut | null>(null);
+
+  const pushSiemMut = useMutation({
+    mutationFn: () =>
+      api<SiemPushOut>("/reports/push-siem", {
+        method: "POST",
+        body:
+          siemMode === "udp_syslog"
+            ? { mode: "udp_syslog", syslog_host: syslogHost.trim(), syslog_port: Number(syslogPort) || 514 }
+            : { mode: "webhook", webhook_url: webhookUrl.trim() },
+      }),
+    onSuccess: (res) => setSiemPushResult(res),
+  });
 
   // Cihaz Envanteri raporu filtreleri
   const [invZoneId, setInvZoneId] = useState("");
@@ -119,77 +144,39 @@ export default function ReportsPage() {
     }
   }
 
-  const complianceRows = s
-    ? [
-        {
-          code: "FR 1 · IAC",
-          title: t("Kimlik Doğrulama & Envanter", "Identification & Auth Control"),
-          score:
-            s.assets.total > 0 ? Math.round((s.assets.verified / s.assets.total) * 100) : 100,
-          detail: t(
-            `${s.assets.verified}/${s.assets.total} OT varlığı doğrulandı (Yeni cihaz bulgusu: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
-            `${s.assets.verified}/${s.assets.total} OT assets verified (New asset findings: ${s.risks.by_rule.NEW_ASSET ?? 0})`,
-          ),
-        },
-        {
-          code: "FR 2 · UC",
-          title: t("Kullanım & Uzaktan Erişim Kontrolü", "Use & Remote Access Control"),
-          score: (s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0) === 0 ? 100 : 45,
-          detail: t(
-            `Onaysız uzaktan erişim (RDP/SSH/VNC) bulgusu: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
-            `Unapproved remote access (RDP/SSH/VNC) findings: ${s.risks.by_rule.UNAPPROVED_REMOTE_PATH ?? 0}`,
-          ),
-        },
-        {
-          code: "FR 3 · SI",
-          title: t("Sistem Bütünlüğü & Zafiyet (CVE)", "System Integrity & Patching"),
-          score: (s.risks.by_rule.KNOWN_VULNERABILITY ?? 0) === 0 ? 95 : 40,
-          detail: t(
-            `ICS-CERT / CVE doğrulanmış zafiyet bulgusu: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
-            `ICS-CERT / CVE verified vulnerability findings: ${s.risks.by_rule.KNOWN_VULNERABILITY ?? 0}`,
-          ),
-        },
-        {
-          code: "FR 5 · RDF",
-          title: t("Kısıtlı Veri Akışı (Zone & Conduit)", "Restricted Data Flow (Conduits)"),
-          score: (s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0) === 0 ? 92 : 55,
-          detail: t(
-            `${s.communications.total_flows} akış izleniyor · Beklenmeyen akış bulgusu: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
-            `${s.communications.total_flows} flows monitored · Unexpected flow findings: ${s.risks.by_rule.UNEXPECTED_COMMUNICATION ?? 0}`,
-          ),
-        },
-      ]
-    : [];
+  const complianceRows = (s?.iec62443?.requirements ?? []).map((fr) => ({
+    code: fr.code,
+    title: t(fr.title_tr, fr.title_en),
+    score: fr.score,
+    formula: fr.formula,
+    detail: t(fr.evidence_tr, fr.evidence_en),
+  }));
 
   function handleExportComplianceCsv() {
     if (!s || complianceRows.length === 0) return;
-    const esc = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
-    const header = ["Requirement", "Control Domain", "Score (%)", "Status", "Evidence Summary", "Site Scope", "Generated At"];
-    const lines = [
-      header.map(esc).join(","),
-      ...complianceRows.map((fr) =>
-        [
-          fr.code,
-          fr.title,
-          fr.score,
-          fr.score >= 80 ? "COMPLIANT" : fr.score >= 50 ? "PARTIAL" : "NON_COMPLIANT",
-          fr.detail,
-          s.site_name ?? "All Sites",
-          s.generated_at,
-        ]
-          .map(esc)
-          .join(","),
-      ),
-    ];
-    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "factoryguard-iec62443-matrix.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadCsvFile(
+      "factoryguard-iec62443-matrix.csv",
+      [
+        "Requirement",
+        "Control Domain",
+        "Readiness (%)",
+        "Indicator",
+        "Formula",
+        "Evidence Summary",
+        "Site Scope",
+        "Generated At",
+      ],
+      complianceRows.map((fr) => [
+        fr.code,
+        fr.title,
+        fr.score,
+        fr.score >= 80 ? "STRONG_READINESS" : fr.score >= 50 ? "PARTIAL_READINESS" : "GAP_DETECTED",
+        fr.formula,
+        fr.detail,
+        s.site_name ?? "All Sites",
+        s.generated_at,
+      ]),
+    );
   }
 
   return (
@@ -480,6 +467,72 @@ export default function ReportsPage() {
                 : t("SIEM (CEF) Dışa Aktar", "Export SIEM (CEF)")}
             </Button>
           </div>
+
+          {canAdmin && (
+            <div className="mt-4 rounded-md border border-zinc-200 bg-zinc-50/70 p-3 dark:border-white/[0.08] dark:bg-[#18181B]">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+                <span>
+                  {t(
+                    "Canlı SIEM İletimi (RFC 5424 UDP Syslog + CEF / JSON Webhook)",
+                    "Live SIEM Push (RFC 5424 UDP Syslog + CEF / JSON Webhook)",
+                  )}
+                </span>
+                <Badge tone="teal">RFC 5424 · CEF:0</Badge>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <Select
+                  aria-label="SIEM Transport"
+                  value={siemMode}
+                  onChange={(e) => setSiemMode(e.target.value as "udp_syslog" | "webhook")}
+                >
+                  <option value="udp_syslog">UDP Syslog (CEF)</option>
+                  <option value="webhook">HTTPS Webhook (JSON)</option>
+                </Select>
+                {siemMode === "udp_syslog" ? (
+                  <>
+                    <Input
+                      placeholder="127.0.0.1"
+                      value={syslogHost}
+                      onChange={(e) => setSyslogHost(e.target.value)}
+                      className="font-mono"
+                    />
+                    <Input
+                      placeholder="514"
+                      value={syslogPort}
+                      onChange={(e) => setSyslogPort(e.target.value)}
+                      className="font-mono"
+                    />
+                  </>
+                ) : (
+                  <div className="sm:col-span-2">
+                    <Input
+                      placeholder="https://siem.fabrika.local/api/ot-cef"
+                      value={webhookUrl}
+                      onChange={(e) => setWebhookUrl(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={pushSiemMut.isPending}
+                  onClick={() => pushSiemMut.mutate()}
+                >
+                  {pushSiemMut.isPending
+                    ? t("İletiliyor…", "Pushing…")
+                    : t("SIEM'e Canlı Gönder", "Push Live to SIEM")}
+                </Button>
+              </div>
+              {siemPushResult && (
+                <div className="mt-2 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                  ✓ {siemPushResult.events_pushed} CEF {t("olayı iletildi →", "events pushed →")}{" "}
+                  {siemPushResult.target}
+                </div>
+              )}
+              <ErrorBox error={pushSiemMut.error} />
+            </div>
+          )}
         </Card>
       </div>
 
@@ -497,20 +550,12 @@ export default function ReportsPage() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Badge
-                tone={
-                  (s.risks.by_severity.critical ?? 0) === 0 && s.assets.verified >= s.assets.unverified
-                    ? "emerald"
-                    : "amber"
-                }
+                tone={(s.iec62443?.overall_readiness_pct ?? 0) >= 80 ? "emerald" : "amber"}
                 dot
               >
                 {t(
-                  `Hedef Güvenlik Seviyesi: SL-2 / Mevcut: ${
-                    (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Uyumlu" : "SL-1 (İyileştirme Gerekli)"
-                  }`,
-                  `Target Security Level: SL-2 / Current: ${
-                    (s.risks.by_severity.critical ?? 0) === 0 ? "SL-2 Compliant" : "SL-1 (Action Required)"
-                  }`,
+                  `Pasif Hazırlık Göstergesi: %${s.iec62443?.overall_readiness_pct ?? 0} (FR1–FR7 Ort.)`,
+                  `Passive Readiness Indicator: ${s.iec62443?.overall_readiness_pct ?? 0}% (FR1–FR7 Avg)`,
                 )}
               </Badge>
               <Button size="sm" variant="secondary" onClick={handleExportComplianceCsv}>
@@ -519,6 +564,11 @@ export default function ReportsPage() {
             </div>
           }
         >
+          {s.iec62443 && (
+            <div className="mb-3 rounded-[6px] border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] text-zinc-600 dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-400">
+              {t(s.iec62443.disclaimer_tr, s.iec62443.disclaimer_en)}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {complianceRows.map((fr) => {
               const toneColor =
@@ -530,6 +580,7 @@ export default function ReportsPage() {
               return (
                 <div
                   key={fr.code}
+                  title={fr.formula}
                   className={`rounded-[6px] border border-[#CBD5E1] border-t-2 bg-[#F8FAFC] p-4 dark:border-[#1E293B] dark:bg-[#161F30] ${toneColor}`}
                 >
                   <div className="flex items-center justify-between">
@@ -538,6 +589,7 @@ export default function ReportsPage() {
                   </div>
                   <div className="mt-1 text-xs font-bold text-[#1C2434]">{fr.title}</div>
                   <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">{fr.detail}</p>
+                  <div className="mt-1.5 font-mono text-[9.5px] text-zinc-400">{fr.formula}</div>
                 </div>
               );
             })}

@@ -22,10 +22,13 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api } from "../services/api";
+import { downloadCsvFile } from "../utils/download";
 import type {
   AuditLog,
   Criticality,
+  MaintenanceRunOut,
   Member,
+  MfaSetupOut,
   Organization,
   Page,
   Site,
@@ -33,9 +36,70 @@ import type {
 } from "../types/api";
 
 export default function SettingsPage() {
-  const { activeOrg, canAdmin, reloadMe } = useAuth();
+  const { user, activeOrg, canAdmin, reloadMe } = useAuth();
   const { t } = useLang();
   const qc = useQueryClient();
+
+  // RFC 6238 TOTP MFA Durumu
+  const [mfaSetup, setMfaSetup] = useState<MfaSetupOut | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaDisablePassword, setMfaDisablePassword] = useState("");
+  const [mfaMessage, setMfaMessage] = useState<string | null>(null);
+
+  const mfaSetupMut = useMutation({
+    mutationFn: () => api<MfaSetupOut>("/auth/mfa/setup", { method: "POST" }),
+    onSuccess: (res) => {
+      setMfaSetup(res);
+      setMfaMessage(null);
+    },
+  });
+
+  const mfaEnableMut = useMutation({
+    mutationFn: (totp_code: string) =>
+      api<{ mfa_enabled: boolean }>("/auth/mfa/enable", {
+        method: "POST",
+        body: { totp_code },
+      }),
+    onSuccess: async () => {
+      setMfaSetup(null);
+      setMfaCode("");
+      setMfaMessage("TOTP iki aşamalı doğrulama etkinleştirildi.");
+      await reloadMe();
+    },
+  });
+
+  const mfaDisableMut = useMutation({
+    mutationFn: (password: string) =>
+      api<{ mfa_enabled: boolean }>("/auth/mfa/disable", {
+        method: "POST",
+        body: { password },
+      }),
+    onSuccess: async () => {
+      setMfaDisablePassword("");
+      setMfaSetup(null);
+      setMfaMessage("TOTP iki aşamalı doğrulama devre dışı bırakıldı.");
+      await reloadMe();
+    },
+  });
+
+  // Veri Saklama (Retention) & Zamanlanmış Risk Bakımı
+  const [retentionDays, setRetentionDays] = useState("90");
+  const [maintenanceResult, setMaintenanceResult] = useState<MaintenanceRunOut | null>(null);
+
+  const maintenanceMut = useMutation({
+    mutationFn: (days: number) =>
+      api<MaintenanceRunOut>(
+        `/organizations/${activeOrg!.id}/maintenance/run?retention_days=${days}`,
+        { method: "POST" },
+      ),
+    onSuccess: async (res) => {
+      setMaintenanceResult(res);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-logs", activeOrg?.id] }),
+        qc.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
+      ]);
+    },
+  });
 
   const orgQuery = useQuery({
     queryKey: ["org", activeOrg?.id],
@@ -719,6 +783,162 @@ export default function SettingsPage() {
         </Card>
       )}
 
+      {/* Hesap Güvenliği (RFC 6238 TOTP MFA) & Veri Saklama / Zamanlanmış Bakım */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Card
+          title={t("İki Aşamalı Doğrulama (RFC 6238 TOTP MFA)", "Two-Factor Authentication (RFC 6238 TOTP MFA)")}
+          subtitle={t(
+            "Google Authenticator, Microsoft Authenticator veya FreeOTP ile 6 haneli zaman tabanlı doğrulama",
+            "6-digit time-based verification with Google Authenticator, Microsoft Authenticator or FreeOTP",
+          )}
+          actions={
+            <Badge tone={user?.mfa_enabled ? "emerald" : "slate"} dot>
+              {user?.mfa_enabled ? t("MFA Etkin", "MFA Active") : t("MFA Kapalı", "MFA Disabled")}
+            </Badge>
+          }
+        >
+          {mfaMessage && (
+            <div className="mb-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              {mfaMessage}
+            </div>
+          )}
+          {user?.mfa_enabled ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!mfaDisablePassword) return;
+                mfaDisableMut.mutate(mfaDisablePassword);
+              }}
+              className="space-y-3"
+            >
+              <Field label={t("MFA'yı Kapatmak İçin Mevcut Parola *", "Current Password to Disable MFA *")}>
+                <Input
+                  type="password"
+                  required
+                  value={mfaDisablePassword}
+                  onChange={(e) => setMfaDisablePassword(e.target.value)}
+                  placeholder="••••••••••••"
+                />
+              </Field>
+              <Button type="submit" variant="secondary" disabled={mfaDisableMut.isPending}>
+                {mfaDisableMut.isPending
+                  ? t("İşleniyor…", "Disabling…")
+                  : t("TOTP MFA'yı Devre Dışı Bırak", "Disable TOTP MFA")}
+              </Button>
+              <ErrorBox error={mfaDisableMut.error} />
+            </form>
+          ) : !mfaSetup ? (
+            <div className="space-y-3">
+              <p className="text-xs text-slate-600 dark:text-zinc-400">
+                {t(
+                  "OT kontrol konsolu oturumunu parolaya ek olarak çevrimdışı çalışan RFC 6238 TOTP anahtarıyla koruyun.",
+                  "Protect OT console sign-in with an offline-capable RFC 6238 TOTP secret in addition to your password.",
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={mfaSetupMut.isPending}
+                onClick={() => mfaSetupMut.mutate()}
+              >
+                {mfaSetupMut.isPending
+                  ? t("Üretiliyor…", "Generating…")
+                  : t("+ TOTP Kurulum Anahtarı Üret", "+ Generate TOTP Secret")}
+              </Button>
+              <ErrorBox error={mfaSetupMut.error} />
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (mfaCode.trim().length < 6) return;
+                mfaEnableMut.mutate(mfaCode.trim());
+              }}
+              className="space-y-3"
+            >
+              <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs dark:border-white/[0.08] dark:bg-[#18181B]">
+                <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                  <span>{t("Base32 TOTP Anahtarı", "Base32 TOTP Secret")}</span>
+                  <CopyButton value={mfaSetup.secret} label={t("Anahtarı kopyala", "Copy secret")} />
+                </div>
+                <div className="mt-1 font-bold tracking-wider text-zinc-900 select-all dark:text-zinc-100">
+                  {mfaSetup.secret}
+                </div>
+                <div className="mt-2 truncate text-[10px] text-zinc-500 select-all" title={mfaSetup.otpauth_uri}>
+                  {mfaSetup.otpauth_uri}
+                </div>
+              </div>
+              <Field label={t("Uygulamadaki 6 Haneli Doğrulama Kodu *", "6-Digit Authenticator Code *")}>
+                <Input
+                  inputMode="numeric"
+                  maxLength={8}
+                  required
+                  placeholder="123456"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  className="font-mono tracking-widest"
+                />
+              </Field>
+              <div className="flex items-center gap-2">
+                <Button type="submit" variant="primary" disabled={mfaEnableMut.isPending}>
+                  {mfaEnableMut.isPending
+                    ? t("Doğrulanıyor…", "Verifying…")
+                    : t("Doğrula ve MFA'yı Etkinleştir", "Verify & Enable MFA")}
+                </Button>
+                <Button type="button" variant="secondary" onClick={() => setMfaSetup(null)}>
+                  {t("İptal", "Cancel")}
+                </Button>
+              </div>
+              <ErrorBox error={mfaEnableMut.error} />
+            </form>
+          )}
+        </Card>
+
+        {canAdmin && (
+          <Card
+            title={t("Veri Saklama Politikası & Zamanlanmış Bakım", "Data Retention Policy & Scheduled Maintenance")}
+            subtitle={t(
+              "Süresi dolan ham gözlem ve denetim kayıtlarını temizler; tüm tesis için periyodik 9 kurallı risk değerlendirmesini çalıştırır",
+              "Purges expired observation & audit records and executes periodic 9-rule risk evaluation across the organization",
+            )}
+            actions={<Badge tone="teal">PostgreSQL RLS</Badge>}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const days = Math.max(7, Math.min(3650, Number(retentionDays) || 90));
+                maintenanceMut.mutate(days);
+              }}
+              className="space-y-3"
+            >
+              <Field label={t("Veri Saklama Süresi (Gün, 7 – 3650)", "Retention Window (Days, 7 – 3650)")}>
+                <Input
+                  type="number"
+                  min={7}
+                  max={3650}
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(e.target.value)}
+                  className="font-mono"
+                />
+              </Field>
+              <Button type="submit" variant="secondary" disabled={maintenanceMut.isPending}>
+                {maintenanceMut.isPending
+                  ? t("Bakım Çalışıyor…", "Running Maintenance…")
+                  : t("Şimdi Temizlik & Risk Değerlendirmesi Çalıştır", "Run Retention Purge & Risk Evaluation")}
+              </Button>
+              {maintenanceResult && (
+                <div className="rounded-md border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                  {t("Temizlenen Gözlem", "Purged Obs")}: {maintenanceResult.observations_purged} ·{" "}
+                  {t("Temizlenen Denetim", "Purged Audit")}: {maintenanceResult.audit_logs_purged} ·{" "}
+                  {t("Kesim", "Cutoff")}: {maintenanceResult.retention_days}d
+                </div>
+              )}
+              <ErrorBox error={maintenanceMut.error} />
+            </form>
+          </Card>
+        )}
+      </div>
+
       {/* Denetim Kayıtları (Audit Logs) — Okunur metin ve kompakt özet rozetleri */}
       {canAdmin && (
         <Card
@@ -738,33 +958,17 @@ export default function SettingsPage() {
               onClick={() => {
                 const items = auditQuery.data?.items ?? [];
                 if (items.length === 0) return;
-                const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-                const header = ["Timestamp", "Action", "Target Type", "Source IP", "Metadata"];
-                const rows = [
-                  header.map(esc).join(","),
-                  ...items.map((a) =>
-                    [
-                      a.created_at,
-                      a.action,
-                      a.target_type ?? "",
-                      a.ip_address ?? "",
-                      JSON.stringify(a.metadata ?? {}),
-                    ]
-                      .map(esc)
-                      .join(","),
-                  ),
-                ];
-                const blob = new Blob(["\uFEFF" + rows.join("\r\n")], {
-                  type: "text/csv;charset=utf-8",
-                });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "factoryguard-audit-logs.csv";
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-                URL.revokeObjectURL(url);
+                downloadCsvFile(
+                  "factoryguard-audit-logs.csv",
+                  ["Timestamp", "Action", "Target Type", "Source IP", "Metadata"],
+                  items.map((a) => [
+                    a.created_at,
+                    a.action,
+                    a.target_type ?? "",
+                    a.ip_address ?? "",
+                    JSON.stringify(a.metadata ?? {}),
+                  ]),
+                );
               }}
             >
               {t("↓ Denetim Kaydı CSV", "↓ Export Audit CSV")}

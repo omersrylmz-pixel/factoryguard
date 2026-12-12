@@ -6,17 +6,15 @@ import {
   type HTMLAttributes,
   type MouseEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 
 /**
- * React Bits + GSAP + Lenis Endüstriyel UI Bileşen Koleksiyonu:
- * 1. SpotlightCard — Fare hareketini takip eden radyal ışık yansıması ve parlak kenarlık (React Bits SpotlightCard)
+ * React Bits + GSAP Endüstriyel UI Bileşen Koleksiyonu:
+ * 1. SpotlightCard — Fare hareketini takip eden radyal ışık yansıması ve parlak kenarlık
  * 2. CountUp — GSAP tabanlı akıcı sayısal telemetri sayacı (`12`, `65/100`, `%90` vb. değerleri destekler)
  * 3. DecryptedText — IP, MAC, seri no ve SHA-256 parmak izleri için siber-kripto karakter çözülme efekti
  * 4. InteractiveDotGrid — Giriş, Topoloji ve Cihaz Şasisi için fareye duyarlı teknik siber güvenlik ızgarası
  * 5. StaggerStage — Sayfa geçişlerinde kartların GSAP timeline ile kademeli (stagger) sahneye girişi
- * 6. useLenisSmoothScroll — Ana içerik alanı için Lenis pürüzsüz kaydırma (buttery smooth scroll)
  */
 
 const SPOTLIGHT_COLORS: Record<
@@ -245,14 +243,4 @@ export function InteractiveDotGrid({
       }}
     />
   );
-}
-
-/**
- * Native Scroll Hook:
- * Lenis sanal scroll önbelleğinin dinamik yüklenen tablolarda (Ayarlar, Sensörler vb.)
- * sayfa sonuna inmeyi engellemesi ve scrollbar imleciyle çakışıp yukarı atması nedeniyle
- * doğrudan tarayıcının doğal, gecikmesiz (native) kaydırma motorunu kullanır.
- */
-export function useLenisSmoothScroll(_wrapperRef: RefObject<HTMLElement | null>) {
-  // Doğal tarayıcı kaydırması (native scroll) kullanılır; sanal scroll müdahalesi yapılmaz.
 }
