@@ -15,7 +15,7 @@ from typing import Iterator
 
 log = logging.getLogger(__name__)
 
-SUPPORTED_LOGS = ("conn", "dns", "dhcp", "modbus")
+SUPPORTED_LOGS = ("conn", "dns", "dhcp", "modbus", "dnp3", "s7comm")
 
 
 def _parse_tsv_value(value: str, unset: str, empty: str):

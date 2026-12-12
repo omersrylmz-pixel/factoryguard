@@ -13,12 +13,13 @@ import os
 import sys
 from pathlib import Path
 
+from sensor.daemon import SensorWatchDaemon
 from sensor.exporter.http_exporter import SensorExporter
 from sensor.normalizer.normalize import Normalizer
 from sensor.parsers.zeek import discover_logs, read_zeek_log
 
 # Sıra önemli: DNS hostname eşlemesi cihazlar oluştuktan sonra yapılır.
-ORDER = ("conn", "dhcp", "modbus", "dns")
+ORDER = ("conn", "dhcp", "modbus", "dnp3", "s7comm", "dns")
 
 
 def run(log_dir: Path, sensor_id: str) -> dict:
@@ -57,7 +58,39 @@ def main(argv=None) -> int:
     e.add_argument("--api-url", default=os.environ.get("FG_API_URL", "http://127.0.0.1:8000"))
     e.add_argument("--token", default=os.environ.get("FG_SENSOR_TOKEN"))
 
+    w = sub.add_parser("watch", help="Sürekli çalışan pasif SPAN sensör izleme ve aktarım servisi")
+    w.add_argument("--logs", type=Path, help="İzlenecek Zeek log dizini")
+    w.add_argument("--pcap-spool", type=Path, help="İzlenecek PCAP/PCAPNG spool dizini")
+    w.add_argument("--sensor-id", required=True)
+    w.add_argument("--api-url", default=os.environ.get("FG_API_URL", "http://127.0.0.1:8000"))
+    w.add_argument("--token", default=os.environ.get("FG_SENSOR_TOKEN"))
+    w.add_argument("--interval", type=float, default=15.0, help="Tarama ve heartbeat aralığı (saniye)")
+    w.add_argument("--once", action="store_true", help="Tek bir döngü çalıştırıp çık (cron/test için)")
+
     a = p.parse_args(argv)
+    if a.cmd == "watch":
+        if not a.token:
+            logging.error("--token veya FG_SENSOR_TOKEN ortam değişkeni gerekli")
+            return 2
+        if not a.logs and not a.pcap_spool:
+            logging.error("En az bir kaynak belirtilmeli: --logs veya --pcap-spool")
+            return 2
+        exporter = SensorExporter(api_base_url=a.api_url, sensor_token=a.token)
+        daemon = SensorWatchDaemon(
+            sensor_id=a.sensor_id,
+            exporter=exporter,
+            zeek_runner=run,
+            logs_dir=a.logs,
+            pcap_spool_dir=a.pcap_spool,
+            interval_seconds=a.interval,
+        )
+        if a.once:
+            summary = daemon.run_cycle()
+            sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+        else:
+            daemon.serve_forever()
+        return 0
+
     result = run(a.logs, a.sensor_id)
     if a.cmd == "normalize":
         text = json.dumps(result, ensure_ascii=False, indent=2)

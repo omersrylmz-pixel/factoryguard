@@ -121,6 +121,8 @@ class Device:
     modbus_write_sources: set = field(default_factory=set)  # bu cihaza yazma komutu gönderen istemci IP'leri
     modbus_roles: set = field(default_factory=set)  # client | server
     protocol_messages: set = field(default_factory=set)  # PCAP DPI ile görülen mesaj türleri (ör. s7comm.job_request)
+    ot_write_commands: set = field(default_factory=set)  # S7/CIP/DNP3/IEC104/ADS/Modbus tehlikeli yazma/kontrol komutları
+    ot_write_sources: set = field(default_factory=set)  # bu cihaza tehlikeli yazma/kontrol komutu gönderen istemci IP'leri
 
     def touch(self, iso: str | None):
         if iso:
@@ -278,11 +280,68 @@ class Normalizer:
                 d.modbus_functions.add(func)
                 if func in MODBUS_WRITE_FUNCTIONS and client:
                     d.modbus_write_sources.add(client)
+                    d.ot_write_commands.add(f"modbus.{func.lower()}")
+                    d.ot_write_sources.add(client)
+
+    def add_dangerous_command(self, server_ip: str | None, client_ip: str | None, command_tag: str):
+        """S7comm, EtherNet/IP CIP, DNP3, IEC104 veya ADS yazma/kontrol komutunu hedef cihaza işler."""
+        srv = valid_ip(server_ip)
+        cli = valid_ip(client_ip)
+        if not srv:
+            return
+        d = self._dev(srv)
+        if d is None:
+            return
+        d.ot_write_commands.add(command_tag)
+        if cli and is_device_address(cli):
+            d.ot_write_sources.add(cli)
+
+    # ---- dnp3.log (Zeek yerleşik DNP3 analizörü) ----
+    def add_dnp3(self, r: dict):
+        client, server = valid_ip(r.get("id.orig_h")), valid_ip(r.get("id.resp_h"))
+        iso = ts_to_iso(r.get("ts"))
+        fc_req = str(r.get("fc_request") or "").upper()
+        for ip in (client, server):
+            if not ip:
+                continue
+            d = self._dev(ip)
+            if d is None:
+                continue
+            d.touch(iso)
+            d.protocols.add("dnp3")
+            d.evidence.add(self._log("dnp3.log"))
+            if fc_req:
+                d.protocol_messages.add(f"dnp3.{fc_req.lower()}")
+        if fc_req in ("SELECT", "OPERATE", "DIRECT_OPERATE", "DIRECT_OPERATE_NR", "COLD_RESTART", "WARM_RESTART"):
+            self.add_dangerous_command(server, client, f"dnp3.{fc_req.lower()}")
+
+    # ---- s7comm.log (CISA ICSNPP s7comm analizörü) ----
+    def add_s7comm(self, r: dict):
+        client, server = valid_ip(r.get("id.orig_h")), valid_ip(r.get("id.resp_h"))
+        iso = ts_to_iso(r.get("ts"))
+        func_name = str(r.get("function_name") or r.get("rosctr") or "").upper()
+        for ip in (client, server):
+            if not ip:
+                continue
+            d = self._dev(ip)
+            if d is None:
+                continue
+            d.touch(iso)
+            d.protocols.add("s7comm")
+            d.evidence.add(self._log("s7comm.log"))
+            if func_name:
+                d.protocol_messages.add(f"s7comm.{func_name.lower()}")
+        if any(tok in func_name for tok in ("WRITE", "DOWNLOAD", "STOP", "PI_SERVICE", "PLC_CONTROL")):
+            self.add_dangerous_command(server, client, f"s7comm.{func_name.lower()}")
+
+    def _ip_sort_key(ip_str: str) -> tuple[int, int]:
+        addr = ipaddress.ip_address(ip_str)
+        return (addr.version, int(addr))
 
     # ---- çıktı ----
     def observations(self) -> list[dict]:
         out = []
-        for d in sorted(self.devices.values(), key=lambda x: ipaddress.ip_address(x.ip)):
+        for d in sorted(self.devices.values(), key=lambda x: Normalizer._ip_sort_key(x.ip)):
             evidence = {
                 "source_logs": sorted(d.evidence),
                 "observed_protocols": sorted(d.protocols),
@@ -293,7 +352,11 @@ class Normalizer:
             if d.modbus_functions:
                 evidence["modbus_functions"] = sorted(d.modbus_functions)
             if d.modbus_write_sources:
-                evidence["modbus_write_sources"] = sorted(d.modbus_write_sources, key=ipaddress.ip_address)
+                evidence["modbus_write_sources"] = sorted(d.modbus_write_sources, key=Normalizer._ip_sort_key)
+            if d.ot_write_commands:
+                evidence["ot_write_commands"] = sorted(d.ot_write_commands)
+            if d.ot_write_sources:
+                evidence["ot_write_sources"] = sorted(d.ot_write_sources, key=Normalizer._ip_sort_key)
             if d.protocol_messages:
                 evidence["protocol_messages"] = sorted(d.protocol_messages)
             out.append({

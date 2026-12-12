@@ -1,0 +1,21 @@
+[Unit]
+Description=FactoryGuard Lite Passive OT SPAN Sensor Daemon (0 Tx)
+After=network-online.target zeek.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=factoryguard
+Group=factoryguard
+WorkingDirectory=/opt/factoryguard
+EnvironmentFile=/etc/factoryguard/sensor.env
+ExecStart=/opt/factoryguard/.venv/bin/python -m sensor.cli watch --logs ${FG_ZEEK_LOG_DIR} --sensor-id ${FG_SENSOR_ID} --api-url ${FG_API_URL} --interval 15
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/log/zeek
+
+[Install]
+WantedBy=multi-user.target

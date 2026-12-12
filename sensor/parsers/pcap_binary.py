@@ -110,41 +110,69 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
         if proto_id == 0 and fc in _MODBUS_FC_NAMES:
             return "modbus", f"modbus.fc.{_MODBUS_FC_NAMES[fc]}"
 
-    # 2. Siemens S7comm / IEC 61850 MMS (Port 102, TPKT 0x03 0x00 + COTP)
-    if (dport == 102 or sport == 102) and len(payload) >= 8:
-        if payload[0] == 0x03 and payload[1] == 0x00:
-            cotp_len = payload[4]
-            s7_offset = 5 + cotp_len
-            if len(payload) > s7_offset + 1 and payload[s7_offset] == 0x32:
-                rosctr = payload[s7_offset + 1]
-                ros_name = _S7COMM_ROSCTR_NAMES.get(rosctr, f"ROSCTR_{rosctr}")
-                return "s7comm", f"s7comm.{ros_name.lower()}"
-            # 9. IEC 61850 MMS over ISO-TSAP (Port 102, TPKT + COTP + ISO Session/Presentation/MMS)
-            if len(payload) > s7_offset + 1 and payload[s7_offset] in (0x0D, 0x0E, 0x01, 0xA0, 0xA1, 0xA8, 0xA9):
-                pdu_tag = payload[s7_offset]
-                pdu_name = {
-                    0x0D: "session_connect",
-                    0x0E: "session_accept",
-                    0x01: "session_data",
-                    0xA0: "confirmed_request",
-                    0xA1: "confirmed_response",
-                    0xA8: "initiate_request",
-                    0xA9: "initiate_response",
-                }.get(pdu_tag, f"pdu_0x{pdu_tag:02x}")
-                return "mms", f"mms.{pdu_name}"
+    # 2. Siemens S7comm / IEC 61850 MMS (Port 102 veya porttan bağımsız TPKT 0x03 0x00 + COTP + S7 0x32)
+    if len(payload) >= 8 and payload[0] == 0x03 and payload[1] == 0x00:
+        tpkt_len = struct.unpack("!H", payload[2:4])[0]
+        cotp_len = payload[4]
+        s7_offset = 5 + cotp_len
+        if tpkt_len >= 8 and len(payload) > s7_offset + 1 and payload[s7_offset] == 0x32:
+            rosctr = payload[s7_offset + 1]
+            if rosctr == 0x01 and len(payload) > s7_offset + 10:
+                func_code = payload[s7_offset + 10]
+                s7_dangerous = {
+                    0x05: "write_var",
+                    0x1A: "request_download",
+                    0x1B: "download_block",
+                    0x28: "plc_control",
+                    0x29: "plc_stop",
+                }
+                if func_code in s7_dangerous:
+                    return "s7comm", f"s7comm.{s7_dangerous[func_code]}"
+            ros_name = _S7COMM_ROSCTR_NAMES.get(rosctr, f"ROSCTR_{rosctr}")
+            return "s7comm", f"s7comm.{ros_name.lower()}"
+        # 9. IEC 61850 MMS over ISO-TSAP (Port 102, TPKT + COTP + ISO Session/Presentation/MMS)
+        if (dport == 102 or sport == 102) and len(payload) > s7_offset + 1 and payload[s7_offset] in (0x0D, 0x0E, 0x01, 0xA0, 0xA1, 0xA8, 0xA9):
+            pdu_tag = payload[s7_offset]
+            pdu_name = {
+                0x0D: "session_connect",
+                0x0E: "session_accept",
+                0x01: "session_data",
+                0xA0: "confirmed_request",
+                0xA1: "confirmed_response",
+                0xA8: "initiate_request",
+                0xA9: "initiate_response",
+            }.get(pdu_tag, f"pdu_0x{pdu_tag:02x}")
+            return "mms", f"mms.{pdu_name}"
 
-    # 3. Rockwell / ODVA EtherNet/IP (Port 44818, 24-byte ENIP Encapsulation Header)
+    # 3. Rockwell / ODVA EtherNet/IP (Port 44818, 24-byte ENIP Encapsulation Header + CIP Service Inspection)
     if (dport == 44818 or sport == 44818) and len(payload) >= 24:
-        cmd = struct.unpack("<H", payload[0:2])[0]
+        cmd, encap_len = struct.unpack("<HH", payload[0:4])
         status_code = struct.unpack("<I", payload[8:12])[0]
         if cmd in _ENIP_COMMAND_NAMES and status_code == 0:
+            # Inspect encapsulated CIP Unconnected/Connected Data Item for Write/Reset service codes
+            if cmd in (0x006F, 0x0070) and encap_len >= 16 and len(payload) >= 42:
+                item_count = struct.unpack("<H", payload[30:32])[0]
+                if item_count >= 2:
+                    item1_len = struct.unpack("<H", payload[34:36])[0]
+                    cip_offset = 40 + item1_len
+                    if len(payload) > cip_offset:
+                        cip_service = payload[cip_offset] & 0x7F
+                        if cip_service == 0x4D:
+                            return "enip", "enip.cip_write_tag"
+                        if cip_service == 0x53:
+                            return "enip", "enip.cip_write_tag_frag"
+                        if cip_service == 0x05:
+                            return "enip", "enip.cip_reset"
             return "enip", f"enip.{_ENIP_COMMAND_NAMES[cmd].lower()}"
 
-    # 4. OPC UA Binary Protocol (Port 4840, 3-byte MessageType + 1-byte ChunkType 'F'/'C'/'A')
-    if (dport == 4840 or sport == 4840) and len(payload) >= 8:
+    # 4. OPC UA Binary Protocol (Port 4840 veya 8+ bayt kesin OPCUA başlığı)
+    if len(payload) >= 8:
         msg_type = payload[0:3]
         chunk_type = payload[3:4]
-        if msg_type in _OPCUA_MSG_TYPES and chunk_type in (b"F", b"C", b"A"):
+        msg_size = struct.unpack("<I", payload[4:8])[0]
+        if msg_type in _OPCUA_MSG_TYPES and chunk_type in (b"F", b"C", b"A") and (
+            dport == 4840 or sport == 4840 or (8 <= msg_size <= 65536 and msg_type in (b"HEL", b"OPN"))
+        ):
             return "opcua", f"opcua.{msg_type.decode('ascii').lower()}"
 
     # 5. BACnet/IP (UDP Port 47808 / 0xBAC0, BVLC Type == 0x81 + Function + NPDU Version 0x01)
@@ -154,10 +182,24 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
         if bvlc_type == 0x81 and bvlc_func in _BACNET_BVLC_FUNCS:
             return "bacnet", f"bacnet.{_BACNET_BVLC_FUNCS[bvlc_func].lower()}"
 
-    # 6. DNP3 (TCP/UDP Port 20000, Data Link Layer Start Bytes 0x05 0x64)
-    if (dport == 20000 or sport == 20000) and len(payload) >= 10:
-        if payload[0] == 0x05 and payload[1] == 0x64:
+    # 6. DNP3 (Port 20000 veya porttan bağımsız Data Link 0x05 0x64 + uzunluk doğrulaması)
+    if len(payload) >= 10 and payload[0] == 0x05 and payload[1] == 0x64:
+        dl_len = payload[2]
+        if dport == 20000 or sport == 20000 or (5 <= dl_len <= 255):
             ctrl_fc = payload[3] & 0x0F
+            # DNP3 Transport (offset 10) + Application Control (11) + App Function Code (12)
+            if len(payload) >= 13:
+                app_fc = payload[12]
+                dnp3_dangerous = {
+                    0x03: "app_select",
+                    0x04: "app_operate",
+                    0x05: "app_direct_operate",
+                    0x06: "app_direct_operate_nr",
+                    0x0D: "app_cold_restart",
+                    0x0E: "app_warm_restart",
+                }
+                if app_fc in dnp3_dangerous:
+                    return "dnp3", f"dnp3.{dnp3_dangerous[app_fc]}"
             return "dnp3", f"dnp3.dl_fc_{ctrl_fc}"
 
     # 7. PROFINET IO Context Manager / DCE-RPC (UDP/TCP Port 34964, RPC Version 0x04)
@@ -328,17 +370,37 @@ def _iter_pcapng_packets(data: bytes):
             yield ts, pkt
 
 
+_DANGEROUS_DPI_PREFIXES = (
+    "s7comm.write_var",
+    "s7comm.request_download",
+    "s7comm.download_block",
+    "s7comm.plc_control",
+    "s7comm.plc_stop",
+    "enip.cip_write_tag",
+    "enip.cip_reset",
+    "dnp3.app_select",
+    "dnp3.app_operate",
+    "dnp3.app_direct_operate",
+    "dnp3.app_cold_restart",
+    "dnp3.app_warm_restart",
+    "iec104.command_asdu_",
+    "ads.write.request",
+    "ads.write_control.request",
+)
+
+
 def parse_pcap_bytes(data: bytes, sensor_id: str) -> dict[str, Any]:
     """Ham `.pcap`/`.pcapng` baytlarını ayrıştırıp `Normalizer` çıktısı üretir.
 
     Paketler 5'li anahtara (istemci IP/port, sunucu IP/port, taşıma) göre **akışlara** birleştirilir;
     böylece `connection_count` paket sayısını değil, Zeek `conn.log` ile karşılaştırılabilir akış sayısını
-    ifade eder. Uygulama katmanı protokolü yalnızca bayt imzası (DPI) eşleşirse `observed` sayılır;
-    yalnızca port eşleşmesi Normalizer tarafından `port_hint` olarak işaretlenir.
+    ifade eder. Hem IPv4 (`0x0800`) hem IPv6 (`0x86DD`) + 802.1Q VLAN çerçevelerini ve TCP segment
+    yeniden birleştirmeyi (4 KB akış penceresi) destekler.
     """
     normalizer = Normalizer(sensor_id, source="pcap")
     # flow_key -> {first_ts, last_ts, service, orig_l2, resp_l2}
     flows: dict[tuple[str, int, str, int, str], dict[str, Any]] = {}
+    tcp_buffers: dict[tuple[str, int, str, int], bytes] = {}
     packet_count = 0
 
     for ts, pkt in _iter_pcap_packets(data):
@@ -351,19 +413,28 @@ def parse_pcap_bytes(data: bytes, sensor_id: str) -> dict[str, Any]:
         if ethertype == 0x8100 and len(pkt) >= 38:  # 802.1Q VLAN
             ethertype = struct.unpack("!H", pkt[16:18])[0]
             ip_offset = 18
-        if ethertype != 0x0800:  # Yalnızca IPv4
-            continue
 
-        ip_hdr = pkt[ip_offset:]
-        if len(ip_hdr) < 20:
+        if ethertype == 0x0800:  # IPv4
+            ip_hdr = pkt[ip_offset:]
+            if len(ip_hdr) < 20:
+                continue
+            ihl = (ip_hdr[0] & 0x0F) * 4
+            if ihl < 20 or len(ip_hdr) < ihl:
+                continue
+            proto_num = ip_hdr[9]
+            src_ip = socket.inet_ntoa(ip_hdr[12:16])
+            dst_ip = socket.inet_ntoa(ip_hdr[16:20])
+            l4 = ip_hdr[ihl:]
+        elif ethertype == 0x86DD:  # IPv6 (40-byte fixed header)
+            ip6_hdr = pkt[ip_offset:]
+            if len(ip6_hdr) < 40:
+                continue
+            proto_num = ip6_hdr[6]
+            src_ip = socket.inet_ntop(socket.AF_INET6, ip6_hdr[8:24])
+            dst_ip = socket.inet_ntop(socket.AF_INET6, ip6_hdr[24:40])
+            l4 = ip6_hdr[40:]
+        else:
             continue
-        ihl = (ip_hdr[0] & 0x0F) * 4
-        if ihl < 20 or len(ip_hdr) < ihl:
-            continue
-        proto_num = ip_hdr[9]
-        src_ip = socket.inet_ntoa(ip_hdr[12:16])
-        dst_ip = socket.inet_ntoa(ip_hdr[16:20])
-        l4 = ip_hdr[ihl:]
 
         if proto_num == 6 and len(l4) >= 20:  # TCP
             sport, dport = struct.unpack("!HH", l4[:4])
@@ -379,6 +450,12 @@ def parse_pcap_bytes(data: bytes, sensor_id: str) -> dict[str, Any]:
 
         packet_count += 1
         dpi_proto, dpi_msg = _inspect_industrial_payload(dport, sport, payload)
+        if transport == "tcp" and payload:
+            stream_key = (src_ip, sport, dst_ip, dport)
+            combined = (tcp_buffers.get(stream_key, b"") + payload)[-4096:]
+            tcp_buffers[stream_key] = combined
+            if dpi_proto is None and combined != payload:
+                dpi_proto, dpi_msg = _inspect_industrial_payload(dport, sport, combined)
 
         # İstemci -> Sunucu yönünü bilinen servis portuna göre normalize et (yanıt paketleri aynı akışa düşer)
         if sport in _PORT_SERVICE_MAP and dport not in _PORT_SERVICE_MAP:
@@ -418,6 +495,17 @@ def parse_pcap_bytes(data: bytes, sensor_id: str) -> dict[str, Any]:
         elif dpi_proto and dpi_msg:
             normalizer.add_protocol_evidence(orig_h, dpi_proto, dpi_msg)
             normalizer.add_protocol_evidence(resp_h, dpi_proto, dpi_msg)
+            if dpi_msg.startswith(_DANGEROUS_DPI_PREFIXES):
+                normalizer.add_dangerous_command(resp_h, orig_h, dpi_msg)
+            elif (
+                dpi_proto == "iec104"
+                and dpi_msg == "iec104.i_format"
+                and len(payload) >= 7
+                and payload[6] in (45, 46, 47, 48, 49, 50, 58, 59, 60, 61, 62, 63)
+            ):
+                cmd_tag = f"iec104.command_asdu_{payload[6]}"
+                normalizer.add_protocol_evidence(resp_h, dpi_proto, cmd_tag)
+                normalizer.add_dangerous_command(resp_h, orig_h, cmd_tag)
 
     for n, ((orig_h, orig_p, resp_h, resp_p, transport), flow) in enumerate(sorted(flows.items()), start=1):
         normalizer.add_conn(
