@@ -8,26 +8,30 @@ FactoryGuard Lite, üretim tesislerindeki PLC, HMI, SCADA sunucusu, RTU ve endü
 
 ## Temel Yetenekler
 
-### 1. Pasif Sensör & 18 Protokollü Derin Paket Analizi (L7 DPI)
-- **Desteklenen Endüstriyel & IIoT Protokoller:** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `IEC 61850 MMS (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)`, `PROFINET (:34964)`, `IEC 60870-5-104 (:2404)`, `IIoT MQTT (:1883/8883)`, `EtherCAT (:34980)`, `HART-IP (:5094)`, `Omron FINS (:9600)`, `Mitsubishi MELSEC MC-3E (:5007)`, `GE SRTP (:18245)`, `Tridium Niagara Fox (:1911/4911)`, `Beckhoff TwinCAT ADS/AMS (:48898)` ve `CODESYS V3 (:11740)`.
-- **IEEE OUI Üretici Çözümleme:** MAC adresinden Siemens, Rockwell / Allen-Bradley, Schneider Electric, ABB, Beckhoff, Omron, Mitsubishi, Yokogawa, Honeywell, KUKA, FANUC, Yaskawa, Tridium, Johnson Controls, Keyence, Pilz, Festo, Moxa vb. donanım üreticisi tespiti.
-- **Canlı Pasif Paket Akışı & L7 Hex/ASCII Çözümleyici:** `32px` yoğun **Live SPAN Log Table** (Pause/Resume, IP/Port araması, 18 protokol filtresi, JSON anlık görüntü indirme) ve tek tıkla kopyalanabilen Wireshark tarzı L7 Hex/ASCII paket inceleyici.
+### 1. Pasif Sensör, 7/24 İzleme Servisi & 18 Protokollü Derin Paket Analizi (L7 DPI)
+- **7/24 Sürekli Pasif Sensör Servisi (`SensorWatchDaemon`):** `python -m sensor.cli watch` ve Ubuntu Server LTS `systemd` servisi (`deployment/systemd/factoryguard-sensor.service`) ile Zeek log dizinlerini ve PCAP spool klasörünü SHA-256 içerik takibi ve periyodik heartbeat ile kesintisiz izleme.
+- **IPv4 + IPv6, TCP Akış Birleştirme & Porttan Bağımsız L7 DPI:** Çok segmentli TCP akışı birleştirme (4 KB pencere), standart dışı portlarda yüksek güvenli imza yakalama ve base64 şişmesi olmayan akışlı ikili yükleme (`POST /api/v1/sensors/{id}/analyze-stream`).
+- **Desteklenen Endüstriyel & IIoT Protokoller (18 Protokol):** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `IEC 61850 MMS (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)`, `PROFINET (:34964)`, `IEC 60870-5-104 (:2404)`, `IIoT MQTT (:1883/8883)`, `EtherCAT (:34980)`, `HART-IP (:5094)`, `Omron FINS (:9600)`, `Mitsubishi MELSEC MC-3E (:5007)`, `GE SRTP (:18245)`, `Tridium Niagara Fox (:1911/4911)`, `Beckhoff TwinCAT ADS/AMS (:48898)` ve `CODESYS V3 (:11740)`.
+- **Kritik OT Yazma/Durdurma Komutu Tespiti:** Modbus yazma FC'lerine ek olarak `S7comm (write_var, download_block, plc_stop)`, `EtherNet/IP CIP (write_tag, reset)`, `DNP3 (select, operate, direct_operate)`, `IEC-104 (ASDU 45..50)` ve `ADS (write, write_control)` kontrol komutlarının pasif tespiti.
+- **IEEE OUI Üretici Çözümleme:** MAC adresinden 35+ OT OEM üreticisi tespiti.
+- **Canlı Pasif Paket Akışı & Referans L7 Çözümleyici:** Gerçek oturum sayılarına dayalı `32px` yoğun **Live SPAN Log Table** ve referans L7 çerçeve şablonu inceleyicisi.
 
-### 2. İnteraktif OT Komuta Konsolu & Görselleştirme
-- **Genel Bakış & Aksiyon Alınabilir Grafikler:**
-  - Tıklanabilir **SPAN Telemetri Osiloskopu** & 7 protokol spektrum kumandası.
-  - **Çok Boyutlu Radyal Güvenlik Kadranı** (`0–100`, `A–F`), sektör kıyaslaması, **What-If skor simülasyonu** ve 4 eksende tek tıkla iyileştirme (*Cihaz Doğrulama, Baseline Kilitleme, CVE Çözümü, RDP/SSH İzolasyonu*).
+### 2. İnteraktif OT Komuta Konsolu & Sıfır-Güven (Zero-Trust) Görselleştirme
+- **Genel Bakış & Kanıta Dayalı Telemetri:**
+  - Tıklanabilir **SPAN Telemetri Osiloskopu** & protokol spektrum kumandası.
+  - **Çok Boyutlu Radyal Güvenlik Kadranı** (`0–100`, `A–F`), hedef duruş eşiği (`85/100`), **What-If skor simülasyonu** ve 4 eksende gerçek etkilenen cihaz oranlarına dayalı tek tıkla iyileştirme.
   - Satır içi cihaz tezgahına (Workbench) sahip **ISA-95 / Purdue Katmanları** ve **Donanım Üreticisi** çubukları.
 - **React Flow (`@xyflow/react`) Ağ Topolojisi & Blast Radius:**
   - `Purdue L3/IT` → `L2 SCADA/HMI` → `L1/L0 PLC` alt-akış grupları, animasyonlu trafik akışları, **Blast Radius (Etki Alanı)** odaklanma modu ve sağdan kayan inceleme çekmecesi (`SlideOverDrawer`).
-  - **IEC 62443 Otomatik Güvenlik Duvarı & Conduit Kural Üretici:** Onaylı baseline akışlarından **FortiGate (`FortiOS`)**, **Palo Alto (`PAN-OS`)**, **Cisco Industrial ACL** ve **Linux `nftables`** kural çıktısı.
-- **CAD Kalitesinde 3B Donanım Dijital İkizleri:** PLC (DIN rayı, OLED ekran, RUN/STOP anahtarı, RJ45 portlar), HMI (P&ID tank/pompa şeması) ve 2U SCADA Sunucusu şasileri.
+  - **Sıfır-Güven (Zero-Trust) Kilitli IEC 62443 Güvenlik Duvarı Kural Üretici:** Onaysız hiçbir akışı beyaz listeye almayan güvenlik kilidiyle yalnızca mühendis onaylı baseline akışlarından **FortiGate (`FortiOS`)**, **Palo Alto (`PAN-OS`)**, **Cisco Industrial ACL** ve **Linux `nftables`** kural çıktısı.
+- **CAD Kalitesinde 3B Donanım Dijital İkizleri:** PLC, HMI ve 2U SCADA Sunucusu şasileri.
 - **Hızlı Erişim:** Global **`Ctrl+K` Komut Paleti**, Çift Dilli arayüz (**`TR | EN`**) ve **Zinc-950 Karbon Koyu / Açık Mod (`🌙 / ☀️`)**.
 
-### 3. Açıklanabilir Risk Motoru, MITRE ATT&CK® ICS & Uyumluluk
-- **6 Deterministik OT Kuralı:** `NEW_ASSET`, `UNKNOWN_OT_ASSET`, `UNEXPECTED_COMMUNICATION`, `UNAPPROVED_REMOTE_PATH`, `KNOWN_VULNERABILITY`, `ASSET_NOT_SEEN`.
-- **İnteraktif MITRE ATT&CK® for ICS Matrisi** (`TA0108`, `TA0102`, `TA0100`, `TA0109`, `TA0106`, `TA0107`) ve **ICS-CERT / CVE Firmware Eşleştirme Kataloğu**.
-- **IEC 62443-3-3 (`FR1–FR7`) Uyumluluk Matrisi**, **PDF / CSV / Yazdırılabilir Yönetici Özeti** ve kurumsal SIEM sistemleri için **ArcSight CEF** dışa aktarımı.
+### 3. 9 Kurallı Açıklanabilir Risk Motoru, Kurumsal Güvenlik & Uyumluluk
+- **9 Deterministik OT Kuralı:** `NEW_ASSET`, `UNKNOWN_OT_ASSET`, `UNEXPECTED_COMMUNICATION`, `UNAPPROVED_REMOTE_PATH`, `KNOWN_VULNERABILITY`, `ASSET_NOT_SEEN`, `PURDUE_VIOLATION (L3→L1)`, `CLEARTEXT_OT_ADMIN (Telnet/FTP/HTTP/SNMP/VNC)` ve `DANGEROUS_OT_COMMAND`.
+- **Backend Tabanlı MITRE ATT&CK® for ICS Matrisi** ve **Semantik Sürüm Aralıklı (`<4.5.0`, `>=2.0.0,<2.9.4`, `2.9.*`) CISA KEV / ICS-CERT Kataloğu** (`POST /api/v1/vulnerabilities/seed-kev`).
+- **Gerçek Backend Hesaplamalı IEC 62443-3-3 (`FR1–FR7`) Hazırlık Göstergesi**, **PDF / CSV / CEF Dışa Aktarımı** ve **Canlı SIEM İletimi** (`POST /api/v1/reports/push-siem` — RFC 5424 UDP Syslog + CEF & HTTPS Webhook).
+- **Kurumsal Sertleştirme:** **RFC 6238 TOTP MFA**, PostgreSQL kalıcı hesap kilitleme, 8 kiracı tablosunda **PostgreSQL Row-Level Security (`RLS`)**, zamanlanmış veri saklama temizliği (`FG_RETENTION_DAYS`) ve `backup_db.ps1` / `restore_db.ps1` yedekleme betikleri.
 
 ---
 
