@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { MultiSiteFleetCard } from "../components/dashboard/MultiSiteFleetCard";
+import { OnboardingWizard } from "../components/dashboard/OnboardingWizard";
+import { SpanTelemetryOscilloscope } from "../components/dashboard/SpanTelemetryOscilloscope";
 import { DeviceHardwareChassisCard, DeviceHardwareThumb } from "../components/deviceVisuals";
 import {
   ASSET_TYPE_LABEL,
@@ -42,49 +45,6 @@ const CHART_PALETTE = ["#3B82F6", "#10B981", "#F59E0B", "#F43F5E", "#6366F1", "#
 
 type PurdueBucketKey = "L1" | "L2" | "L3" | "UNVERIFIED";
 
-const PROTO_WAVEFORMS: Record<string, { ch1: string; ch2: string; fcLabel: string }> = {
-  ALL: {
-    ch1: "M 0 86 C 30 42, 55 95, 85 58 C 115 24, 145 84, 175 48 C 205 18, 235 76, 265 54 C 295 28, 325 88, 355 44 C 385 16, 415 72, 445 50 C 475 26, 505 82, 535 42 C 565 20, 595 74, 625 48 L 680 38",
-    ch2: "M 0 112 Q 35 88 70 104 T 140 96 T 210 108 T 280 92 T 350 105 T 420 90 T 490 102 T 560 88 T 630 100 L 680 95",
-    fcLabel: "MULTI-PROTOCOL L7 STREAM",
-  },
-  MODBUS: {
-    ch1: "M 0 92 L 45 92 L 55 34 L 95 34 L 105 88 L 165 88 L 175 28 L 225 28 L 235 90 L 310 90 L 320 32 L 380 32 L 390 86 L 470 86 L 480 30 L 540 30 L 550 88 L 680 88",
-    ch2: "M 0 115 Q 40 95 80 110 T 160 100 T 240 112 T 320 98 T 400 110 T 480 95 T 560 108 L 680 102",
-    fcLabel: "MBAP · FC=0x03 Read Holding / FC=0x05 Write Coil",
-  },
-  S7COMM: {
-    ch1: "M 0 78 C 40 20, 80 110, 120 42 C 160 15, 200 105, 240 38 C 280 18, 320 98, 360 36 C 400 14, 440 96, 480 40 C 520 22, 580 92, 680 35",
-    ch2: "M 0 108 Q 50 82 100 104 T 200 94 T 300 106 T 400 90 T 500 102 T 600 92 L 680 96",
-    fcLabel: "COTP + S7 PDU (0x32) · ROSCTR Job / Setup / SZL",
-  },
-  ENIP: {
-    ch1: "M 0 84 Q 28 30 56 76 T 112 52 T 168 78 T 224 44 T 280 74 T 336 40 T 392 72 T 448 46 T 504 70 T 560 42 T 616 68 L 680 48",
-    ch2: "M 0 110 Q 45 92 90 106 T 180 98 T 270 108 T 360 96 T 450 106 T 540 94 L 680 100",
-    fcLabel: "EtherNet/IP CIP · Service 0x0063 ListIdentity / 0x4C ReadTag",
-  },
-  OPCUA: {
-    ch1: "M 0 74 C 50 50, 90 64, 140 38 C 190 24, 240 62, 290 36 C 340 22, 390 58, 440 34 C 490 20, 560 54, 680 32",
-    ch2: "M 0 104 Q 60 88 120 98 T 240 92 T 360 98 T 480 90 T 600 96 L 680 92",
-    fcLabel: "OPC UA Binary · OpenSecureChannel / ReadRequest ns=2",
-  },
-  BACNET: {
-    ch1: "M 0 90 L 70 62 L 140 86 L 210 54 L 280 84 L 350 50 L 420 82 L 490 52 L 560 80 L 630 48 L 680 66",
-    ch2: "M 0 114 Q 55 98 110 110 T 220 102 T 330 112 T 440 100 T 550 110 L 680 104",
-    fcLabel: "BACnet/IP BVLC=0x81 · Who-Is / I-Am / ReadProperty",
-  },
-  DNP3: {
-    ch1: "M 0 88 L 35 88 L 45 26 L 60 96 L 75 40 L 90 88 L 195 88 L 205 24 L 220 94 L 235 38 L 250 88 L 375 88 L 385 26 L 400 94 L 415 40 L 430 88 L 680 88",
-    ch2: "M 0 112 Q 45 94 90 108 T 180 98 T 270 110 T 360 96 T 450 108 L 680 100",
-    fcLabel: "DNP3 0x0564 · App FC=0x01 Class 0/1/2/3 Integrity Poll",
-  },
-  PROFINET: {
-    ch1: "M 0 64 Q 17 28 34 64 T 68 64 T 102 64 T 136 64 T 170 64 T 204 64 T 238 64 T 272 64 T 306 64 T 340 64 T 374 64 T 408 64 T 442 64 T 476 64 T 510 64 T 544 64 T 578 64 T 612 64 T 646 64 L 680 64",
-    ch2: "M 0 98 Q 17 82 34 98 T 68 98 T 102 98 T 136 98 T 170 98 T 204 98 T 238 98 T 272 98 T 306 98 T 340 98 T 374 98 T 408 98 T 442 98 T 476 98 T 510 98 T 544 98 T 578 98 T 612 98 L 680 98",
-    fcLabel: "PROFINET-IO Cyclic RT (1.0ms Isochronous) & DCP Identify",
-  },
-};
-
 export default function DashboardPage() {
   const { activeOrg, canAdmin, canEditAssets } = useAuth();
   const { t, theme } = useLang();
@@ -93,9 +53,6 @@ export default function DashboardPage() {
   const qc = useQueryClient();
 
   // İnteraktif Grafik Seçim & İşlem Durumları
-  const [selectedOscProto, setSelectedOscProto] = useState<string>("ALL");
-  const [showCh1, setShowCh1] = useState(true);
-  const [showCh2, setShowCh2] = useState(true);
   const [whatIfBonus, setWhatIfBonus] = useState<number>(0);
   const [whatIfLabel, setWhatIfLabel] = useState<string | null>(null);
   const [activePurdueTier, setActivePurdueTier] = useState<PurdueBucketKey | null>(null);
@@ -407,16 +364,6 @@ export default function DashboardPage() {
           ? "#F59E0B"
           : "#F43F5E";
 
-  // Osiloskop seçili protokol verisi
-  const currentWave = PROTO_WAVEFORMS[selectedOscProto] ?? PROTO_WAVEFORMS.ALL;
-  const selectedOscEdges =
-    selectedOscProto === "ALL"
-      ? edges
-      : edges.filter(
-          (e) => e.protocol.replace(/\?+$/, "").toUpperCase() === selectedOscProto,
-        );
-  const selectedOscUnapproved = selectedOscEdges.filter((e) => !e.is_baseline_approved).length;
-
   // Purdue / Üretici Seçili Cihaz Tezgahı (Workbench)
   const workbenchAssets: Asset[] = activeVendorFilter
     ? vendorCounts.get(activeVendorFilter)?.assets ?? []
@@ -472,96 +419,42 @@ export default function DashboardPage() {
 
       {(sitesQuery.error || zonesQuery.error) && <ErrorBox error={sitesQuery.error ?? zonesQuery.error} />}
 
-      {/* 3 Adımlı Etkileşimli OT Güvenlik İş Akışı & Kurulum Rehberi */}
-      <div className="grid grid-cols-1 gap-3 rounded-md border border-zinc-200 bg-white p-3.5 md:grid-cols-3 dark:border-white/[0.08] dark:bg-[#111113]">
-        {[
-          {
-            step: "01",
-            done: totalAssets > 0 && edges.length > 0,
-            title: t("1. SPAN Portunu Bağla veya PCAP Yükle", "1. Connect SPAN Port or Upload PCAP"),
-            desc: t(
-              "7 endüstriyel protokolde pasif trafik yakala.",
-              "Capture passive traffic across 7 OT protocols.",
-            ),
-            cta: t("7-Protokol DPI Çalıştır ⚡", "Run 7-Protocol DPI ⚡"),
-            onClick: () => {
-              if (sensors[0]) {
-                runLiveDpiMut.mutate(sensors[0].id);
-              } else {
-                navigate("/sensors");
-              }
-            },
-          },
-          {
-            step: "02",
-            done: totalAssets > 0 && unverifiedCount === 0,
-            title: t("2. Keşfedilen Cihazları Doğrula", "2. Verify Discovered OT Devices"),
-            desc: t(
-              `${verifiedCount}/${totalAssets} varlık doğrulandı (${unverifiedCount} bekliyor).`,
-              `${verifiedCount}/${totalAssets} assets verified (${unverifiedCount} pending).`,
-            ),
-            cta:
-              unverifiedCount > 0
-                ? t(`✓ ${unverifiedCount} Cihazı Hemen Doğrula`, `✓ Verify ${unverifiedCount} Devices Now`)
-                : t("Envanteri Gör →", "View Inventory →"),
-            onClick: () => {
-              if (unverifiedCount > 0 && canEditAssets) {
-                bulkVerifyMut.mutate(undefined);
-              } else {
-                navigate("/assets");
-              }
-            },
-          },
-          {
-            step: "03",
-            done: edges.length > 0 && approvedFlowsCount === edges.length,
-            title: t("3. Baseline Kilitle & Conduit Kuralı Üret", "3. Lock Baseline & Generate Conduit Rules"),
-            desc: t(
-              `${approvedFlowsCount}/${edges.length} akış baseline onaylı.`,
-              `${approvedFlowsCount}/${edges.length} flows baseline approved.`,
-            ),
-            cta:
-              unapprovedFlowsCount > 0
-                ? t(`✓ ${unapprovedFlowsCount} Akışı Baseline Kilitle`, `✓ Lock ${unapprovedFlowsCount} Flows as Baseline`)
-                : t("Topoloji & Conduit Kuralları →", "Topology & Conduit Rules →"),
-            onClick: () => {
-              if (unapprovedFlowsCount > 0 && canEditAssets) {
-                approveAllBaselineMut.mutate();
-              } else {
-                navigate("/network");
-              }
-            },
-          },
-        ].map((item) => (
-          <div
-            key={item.step}
-            className="flex flex-col justify-between rounded-md border border-zinc-200 bg-zinc-50 p-3 dark:border-white/[0.08] dark:bg-[#18181B]"
-          >
-            <div>
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] font-bold tracking-wider text-sky-400 uppercase">
-                  {t(`ADIM ${item.step}`, `STEP ${item.step}`)}
-                </span>
-                <Badge tone={item.done ? "emerald" : "amber"} dot>
-                  {item.done ? t("Tamamlandı", "Completed") : t("Aksiyon Bekliyor", "Action Needed")}
-                </Badge>
-              </div>
-              <div className="mt-1 text-xs font-bold text-[#1C2434]">{item.title}</div>
-              <p className="mt-0.5 text-[11px] text-[#64748B]">{item.desc}</p>
-            </div>
-            <div className="mt-2.5">
-              <Button
-                size="sm"
-                variant={item.done ? "secondary" : "outline"}
-                className="w-full"
-                onClick={item.onClick}
-              >
-                {item.cta}
-              </Button>
-            </div>
-          </div>
-        ))}
-      </div>
+      <OnboardingWizard
+        sitesCount={sites.length}
+        sensorsCount={sensors.length}
+        totalAssets={totalAssets}
+        verifiedCount={verifiedCount}
+        totalFlows={edges.length}
+        approvedFlowsCount={approvedFlowsCount}
+        canEditAssets={canEditAssets}
+        isBusy={
+          runLiveDpiMut.isPending ||
+          bulkVerifyMut.isPending ||
+          approveAllBaselineMut.isPending
+        }
+        onOpenSettings={() => navigate("/settings")}
+        onStep1Capture={() => {
+          if (sensors[0]) {
+            runLiveDpiMut.mutate(sensors[0].id);
+          } else {
+            navigate("/sensors");
+          }
+        }}
+        onStep2Verify={() => {
+          if (unverifiedCount > 0 && canEditAssets) {
+            bulkVerifyMut.mutate(undefined);
+          } else {
+            navigate("/assets");
+          }
+        }}
+        onStep3Baseline={() => {
+          if (unapprovedFlowsCount > 0 && canEditAssets) {
+            approveAllBaselineMut.mutate();
+          } else {
+            navigate("/network");
+          }
+        }}
+      />
 
       {/* 1. Satır: 4 Sütunlu Endüstriyel Telemetri KPI Izgarası */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -638,271 +531,36 @@ export default function DashboardPage() {
         />
       </div>
 
-      {/* 2. Satır: İNTERAKTİF SPAN Telemetri Osiloskopu & İNTERAKTİF Radyal Güvenlik Kadranı */}
+      {/* 2. Satır: Veri Güdümlü SPAN Osiloskopu & İnteraktif Radyal Güvenlik Kadranı */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Sol 7 Sütun: Tıklanabilir & Aksiyon Alınabilir SPAN Osiloskopu ve 7 Protokol Spektrumu */}
-        <Card
-          className="lg:col-span-7"
-          title={t(
-            "İnteraktif SPAN Telemetri Osiloskopu & L7 Protokol Kumandası",
-            "Interactive SPAN Telemetry Oscilloscope & L7 Protocol Controller",
-          )}
-          subtitle={t(
-            "Bir protokole veya dalga noktasına tıklayarak o protokolün sinyalini izole edin, akışlarını baseline onaylayın veya topolojide açın",
-            "Click any protocol box or waveform node to isolate its signal, approve its flows as baseline, or inspect in topology",
-          )}
-          actions={
-            <div className="flex items-center gap-1.5">
-              {selectedOscProto !== "ALL" && (
-                <Button size="sm" variant="secondary" onClick={() => setSelectedOscProto("ALL")}>
-                  {t("Tüm Spektrum", "All Spectrum")}
-                </Button>
-              )}
-              {sensors[0] && canEditAssets && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={runLiveDpiMut.isPending}
-                  onClick={() => runLiveDpiMut.mutate(sensors[0].id)}
-                >
-                  {runLiveDpiMut.isPending
-                    ? t("Taranıyor…", "Scanning…")
-                    : t("⚡ Canlı 7-Protokol DPI Tara", "⚡ Scan 7-Protocol DPI")}
-                </Button>
-              )}
-            </div>
+        <SpanTelemetryOscilloscope
+          edges={edges}
+          protoStats={protoStats}
+          connectedSensors={connectedSensors}
+          totalSensors={sensors.length}
+          canEditAssets={canEditAssets}
+          hasPrimarySensor={Boolean(sensors[0])}
+          isScanningDpi={runLiveDpiMut.isPending}
+          isApprovingBaseline={approveProtoFlowsMut.isPending || approveAllBaselineMut.isPending}
+          onScanDpi={() => {
+            if (sensors[0]) runLiveDpiMut.mutate(sensors[0].id);
+          }}
+          onApproveProtocolBaseline={(proto) => {
+            if (proto === "ALL") {
+              approveAllBaselineMut.mutate();
+            } else {
+              approveProtoFlowsMut.mutate(proto);
+            }
+          }}
+          onOpenTopology={(proto) =>
+            navigate(
+              proto === "ALL"
+                ? "/network"
+                : `/network?protocol=${encodeURIComponent(proto.toLowerCase())}`,
+            )
           }
-        >
-          <div className="rounded-md border border-white/[0.08] bg-[#09090B] p-3.5 text-white">
-            {/* Üst Osiloskop Kanal Kontrol Başlığı */}
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCh1((v) => !v)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 transition ${
-                    showCh1
-                      ? "border-sky-500/40 bg-sky-500/10 text-sky-400"
-                      : "border-white/[0.08] bg-[#18181B] text-zinc-500"
-                  }`}
-                >
-                  <span className={`h-2 w-2 rounded-full ${showCh1 ? "bg-sky-400" : "bg-zinc-600"}`} />
-                  CH1: {selectedOscProto} L7 PAYLOAD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCh2((v) => !v)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 transition ${
-                    showCh2
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                      : "border-white/[0.08] bg-[#18181B] text-zinc-500"
-                  }`}
-                >
-                  <span className={`h-2 w-2 rounded-full ${showCh2 ? "bg-emerald-400" : "bg-zinc-600"}`} />
-                  CH2: BASELINE CONDUIT SYNC
-                </button>
-              </div>
-              <span className="text-zinc-400">
-                MODE: <strong className="text-sky-300">{currentWave.fcLabel}</strong>
-              </span>
-            </div>
-
-            {/* Çift Kanallı İnteraktif SVG Osiloskop Dalga Ekranı */}
-            <svg viewBox="0 0 680 145" className="h-36 w-full select-none">
-              <defs>
-                <linearGradient id="osc-sky-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.0" />
-                </linearGradient>
-                <linearGradient id="osc-emerald-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.2" />
-                  <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-
-              {[25, 55, 85, 115].map((y) => (
-                <line
-                  key={y}
-                  x1="0"
-                  y1={y}
-                  x2="680"
-                  y2={y}
-                  stroke="#18181B"
-                  strokeWidth="1"
-                  strokeDasharray="3,3"
-                />
-              ))}
-              {[68, 136, 204, 272, 340, 408, 476, 544, 612].map((x) => (
-                <line key={x} x1={x} y1="0" x2={x} y2="140" stroke="#18181B" strokeWidth="1" />
-              ))}
-
-              {showCh2 && (
-                <>
-                  <path
-                    d={`${currentWave.ch2} L 680 140 L 0 140 Z`}
-                    fill="url(#osc-emerald-fill)"
-                  />
-                  <path d={currentWave.ch2} fill="none" stroke="#10B981" strokeWidth="1.8" />
-                </>
-              )}
-
-              {showCh1 && (
-                <>
-                  <path
-                    d={`${currentWave.ch1} L 680 140 L 0 140 Z`}
-                    fill="url(#osc-sky-fill)"
-                  />
-                  <path d={currentWave.ch1} fill="none" stroke="#38BDF8" strokeWidth="2.4" />
-                </>
-              )}
-
-              {/* Tıklanabilir Dalga Üzeri L7 Paket Yakalama Noktaları */}
-              {[
-                { x: 85, y: 58, proto: "MODBUS", label: "MODBUS FC=0x03" },
-                { x: 175, y: 48, proto: "S7COMM", label: "S7COMM Setup" },
-                { x: 355, y: 44, proto: "ENIP", label: "CIP 0x0063" },
-                { x: 535, y: 42, proto: "OPCUA", label: "OPCUA OPN" },
-              ].map((pt) => {
-                const active = selectedOscProto === pt.proto;
-                return (
-                  <g
-                    key={pt.label}
-                    onClick={() =>
-                      setSelectedOscProto((cur) => (cur === pt.proto ? "ALL" : pt.proto))
-                    }
-                    className="cursor-pointer"
-                  >
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={active ? "6" : "4.2"}
-                      fill={active ? "#38BDF8" : "#09090B"}
-                      stroke="#38BDF8"
-                      strokeWidth="2"
-                    />
-                    <rect
-                      x={pt.x - 40}
-                      y={pt.y - 24}
-                      width="82"
-                      height="15"
-                      rx="3"
-                      fill={active ? "#2563EB" : "#111113"}
-                      stroke={active ? "#60A5FA" : "rgba(255,255,255,0.16)"}
-                    />
-                    <text
-                      x={pt.x + 1}
-                      y={pt.y - 14}
-                      textAnchor="middle"
-                      fill="#FFFFFF"
-                      className="font-mono text-[7.5px] font-bold"
-                    >
-                      {pt.label}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-
-            {/* Tıklanabilir 7 Endüstriyel Protokol Spektrum Butonları */}
-            <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-white/[0.08] pt-3 sm:grid-cols-4 xl:grid-cols-7">
-              {[
-                { proto: "MODBUS", port: ":502" },
-                { proto: "S7COMM", port: ":102" },
-                { proto: "ENIP", port: ":44818" },
-                { proto: "OPCUA", port: ":4840" },
-                { proto: "BACNET", port: ":47808" },
-                { proto: "DNP3", port: ":20000" },
-                { proto: "PROFINET", port: "L2/RT" },
-              ].map((item) => {
-                const stat = protoStats.get(item.proto);
-                const isSeen = Boolean(stat && stat.flows > 0);
-                const isSelected = selectedOscProto === item.proto;
-                return (
-                  <button
-                    key={item.proto}
-                    type="button"
-                    onClick={() =>
-                      setSelectedOscProto((cur) => (cur === item.proto ? "ALL" : item.proto))
-                    }
-                    className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-left font-mono text-[10px] transition ${
-                      isSelected
-                        ? "border-blue-500 bg-blue-600/20 text-white ring-1 ring-blue-500/40"
-                        : isSeen
-                          ? "border-emerald-500/25 bg-emerald-500/[0.07] text-zinc-200 hover:border-emerald-500/50"
-                          : "border-white/[0.08] bg-[#111113] text-zinc-400 hover:border-white/[0.2]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-bold">
-                      <span>{item.proto}</span>
-                      <span className="text-[9px] opacity-75">{item.port}</span>
-                    </div>
-                    <div className="mt-0.5 text-[9px] text-emerald-400 tabular-nums">
-                      {isSeen
-                        ? `${stat!.flows}f · ${stat!.conns}s`
-                        : t("Seç / İzle", "Select")}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Seçili Protokol İçin Doğrudan İşlem Çubuğu (Action Bar) */}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-3 py-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                <span className="rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
-                  {selectedOscProto}
-                </span>
-                <span className="text-zinc-300 tabular-nums">
-                  {t(
-                    `${selectedOscEdges.length} aktif akış · ${selectedOscUnapproved} baseline onayı bekliyor`,
-                    `${selectedOscEdges.length} active flows · ${selectedOscUnapproved} pending baseline approval`,
-                  )}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {canEditAssets && selectedOscUnapproved > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={approveProtoFlowsMut.isPending || approveAllBaselineMut.isPending}
-                    onClick={() => {
-                      if (selectedOscProto === "ALL") {
-                        approveAllBaselineMut.mutate();
-                      } else {
-                        approveProtoFlowsMut.mutate(selectedOscProto);
-                      }
-                    }}
-                  >
-                    {t(
-                      `✓ ${selectedOscProto === "ALL" ? "Tümünü" : selectedOscProto} Baseline Onayla (${selectedOscUnapproved})`,
-                      `✓ Approve ${selectedOscProto} Baseline (${selectedOscUnapproved})`,
-                    )}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    navigate(
-                      selectedOscProto === "ALL"
-                        ? "/network"
-                        : `/network?protocol=${encodeURIComponent(selectedOscProto.toLowerCase())}`,
-                    )
-                  }
-                >
-                  {t("Topolojide Aç →", "Open in Topology →")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => navigate("/sensors")}
-                >
-                  {t("Canlı Log Tablosu →", "Live Log Table →")}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Card>
+          onOpenLiveLogs={() => navigate("/sensors")}
+        />
 
         {/* Sağ 5 Sütun: İNTERAKTİF Radyal Güvenlik Duruş Kadranı, Tek Tıkla İyileştirme & What-If Simülatörü */}
         <Card
@@ -1492,7 +1150,6 @@ export default function DashboardPage() {
                       key={proto}
                       onClick={() => {
                         setSelectedDonutProto(proto);
-                        setSelectedOscProto(PROTO_WAVEFORMS[proto] ? proto : "ALL");
                       }}
                       className={`flex cursor-pointer items-center justify-between rounded px-2 py-2 transition ${
                         isRowSelected ? "bg-zinc-100 dark:bg-[#18181B]" : "hover:bg-zinc-50 dark:hover:bg-[#16161A]"
@@ -1710,6 +1367,9 @@ export default function DashboardPage() {
           </Card>
         </div>
       </div>
+
+      {/* Çok Tesisli (Multi-Site) Fabrika Filo Konsolu */}
+      <MultiSiteFleetCard orgId={activeOrg?.id} />
 
       {/* Sağdan Kayarak Açılan Cihaz & Dijital İkiz Hızlı İnceleme Çekmecesi */}
       <SlideOverDrawer

@@ -43,8 +43,21 @@ export default function SettingsPage() {
   // RFC 6238 TOTP MFA Durumu
   const [mfaSetup, setMfaSetup] = useState<MfaSetupOut | null>(null);
   const [mfaCode, setMfaCode] = useState("");
-  const [mfaDisablePassword, setMfaDisablePassword] = useState("");
+  const [mfaDisableCode, setMfaDisableCode] = useState("");
   const [mfaMessage, setMfaMessage] = useState<string | null>(null);
+
+  const ssoConfigQuery = useQuery({
+    queryKey: ["sso-config"],
+    queryFn: () =>
+      api<{
+        local_auth_enabled: boolean;
+        totp_mfa_supported: boolean;
+        ldap_enabled: boolean;
+        ldap_server_url: string | null;
+        oidc_enabled: boolean;
+        oidc_provider_name: string | null;
+      }>("/auth/sso-config"),
+  });
 
   const mfaSetupMut = useMutation({
     mutationFn: () => api<MfaSetupOut>("/auth/mfa/setup", { method: "POST" }),
@@ -55,10 +68,10 @@ export default function SettingsPage() {
   });
 
   const mfaEnableMut = useMutation({
-    mutationFn: (totp_code: string) =>
+    mutationFn: (code: string) =>
       api<{ mfa_enabled: boolean }>("/auth/mfa/enable", {
         method: "POST",
-        body: { totp_code },
+        body: { code },
       }),
     onSuccess: async () => {
       setMfaSetup(null);
@@ -69,13 +82,13 @@ export default function SettingsPage() {
   });
 
   const mfaDisableMut = useMutation({
-    mutationFn: (password: string) =>
+    mutationFn: (code: string) =>
       api<{ mfa_enabled: boolean }>("/auth/mfa/disable", {
         method: "POST",
-        body: { password },
+        body: { code },
       }),
     onSuccess: async () => {
-      setMfaDisablePassword("");
+      setMfaDisableCode("");
       setMfaSetup(null);
       setMfaMessage("TOTP iki aşamalı doğrulama devre dışı bırakıldı.");
       await reloadMe();
@@ -806,18 +819,20 @@ export default function SettingsPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!mfaDisablePassword) return;
-                mfaDisableMut.mutate(mfaDisablePassword);
+                if (mfaDisableCode.trim().length < 6) return;
+                mfaDisableMut.mutate(mfaDisableCode.trim());
               }}
               className="space-y-3"
             >
-              <Field label={t("MFA'yı Kapatmak İçin Mevcut Parola *", "Current Password to Disable MFA *")}>
+              <Field label={t("MFA'yı Kapatmak İçin 6 Haneli Doğrulama Kodu *", "6-Digit Authenticator Code to Disable MFA *")}>
                 <Input
-                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
                   required
-                  value={mfaDisablePassword}
-                  onChange={(e) => setMfaDisablePassword(e.target.value)}
-                  placeholder="••••••••••••"
+                  value={mfaDisableCode}
+                  onChange={(e) => setMfaDisableCode(e.target.value)}
+                  placeholder="123456"
+                  className="font-mono tracking-widest"
                 />
               </Field>
               <Button type="submit" variant="secondary" disabled={mfaDisableMut.isPending}>
@@ -835,6 +850,16 @@ export default function SettingsPage() {
                   "Protect OT console sign-in with an offline-capable RFC 6238 TOTP secret in addition to your password.",
                 )}
               </p>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                <Badge tone="emerald">Argon2id</Badge>
+                <Badge tone="teal">RFC 6238 TOTP</Badge>
+                <Badge tone={ssoConfigQuery.data?.ldap_enabled ? "emerald" : "slate"}>
+                  LDAP/AD: {ssoConfigQuery.data?.ldap_enabled ? t("Aktif", "Active") : t("Hazır", "Ready")}
+                </Badge>
+                <Badge tone={ssoConfigQuery.data?.oidc_enabled ? "emerald" : "slate"}>
+                  OIDC SSO: {ssoConfigQuery.data?.oidc_enabled ? t("Aktif", "Active") : t("Hazır", "Ready")}
+                </Badge>
+              </div>
               <Button
                 type="button"
                 variant="primary"

@@ -52,6 +52,7 @@ export default function AssetsPage() {
   const [pageIdx, setPageIdx] = useState(1);
 
   // Filtreler
+  const [siteFilterId, setSiteFilterId] = useState(searchParams.get("site_id") ?? "");
   const [q, setQ] = useState(searchParams.get("q") ?? "");
   const [ip, setIp] = useState("");
   const [mac, setMac] = useState("");
@@ -74,7 +75,9 @@ export default function AssetsPage() {
     enabled: !!activeOrg,
   });
 
+  const serverOffset = Math.max(0, (pageIdx - 1) * rowsPerPage);
   const params = new URLSearchParams();
+  if (siteFilterId) params.set("site_id", siteFilterId);
   if (q.trim()) params.set("q", q.trim());
   if (ip.trim()) params.set("ip", ip.trim());
   if (mac.trim()) params.set("mac", mac.trim());
@@ -83,7 +86,8 @@ export default function AssetsPage() {
   if (zoneId) params.set("zone_id", zoneId);
   if (criticality) params.set("criticality", criticality);
   if (verified !== "") params.set("is_verified", verified);
-  params.set("limit", "200");
+  params.set("limit", String(rowsPerPage));
+  params.set("offset", String(serverOffset));
 
   const assetsQuery = useQuery({
     queryKey: ["assets", activeOrg?.id, params.toString()],
@@ -150,14 +154,26 @@ export default function AssetsPage() {
   ).length;
   const highCritAssets = assets.filter((a) => a.criticality === "critical" || a.criticality === "high").length;
 
-  // Sayfalama
-  const totalPages = Math.max(1, Math.ceil(assets.length / rowsPerPage));
+  // Sunucu Taraflı SQL Sayfalama (Server-Side Pagination)
+  const totalPages = Math.max(1, Math.ceil(total / rowsPerPage));
   const safePage = Math.min(pageIdx, totalPages);
   const startOffset = (safePage - 1) * rowsPerPage;
-  const pagedAssets = assets.slice(startOffset, startOffset + rowsPerPage);
+  const pagedAssets = assets;
 
   // Aktif filtre rozetleri
   const activeFilterChips: { key: string; label: string; clear: () => void }[] = [];
+  if (siteFilterId) {
+    const sName = sites.find((s) => s.id === siteFilterId)?.name ?? siteFilterId;
+    activeFilterChips.push({
+      key: "site",
+      label: `${t("Fabrika", "Site")}: ${sName}`,
+      clear: () => {
+        setSiteFilterId("");
+        setPageIdx(1);
+        setSearchParams({});
+      },
+    });
+  }
   if (q.trim()) {
     activeFilterChips.push({
       key: "q",
@@ -804,20 +820,22 @@ export default function AssetsPage() {
                     <option value="10">10</option>
                     <option value="15">15</option>
                     <option value="50">50</option>
+                    <option value="100">100</option>
+                    <option value="250">250</option>
                   </Select>
                 </div>
               </div>
 
               <div>
                 {t(
-                  `Toplam ${assets.length} kayıttan ${assets.length === 0 ? 0 : startOffset + 1}–${Math.min(
+                  `Toplam ${total} kayıttan ${total === 0 ? 0 : startOffset + 1}–${Math.min(
                     startOffset + rowsPerPage,
-                    assets.length,
+                    total,
                   )} arası gösteriliyor`,
-                  `Showing ${assets.length === 0 ? 0 : startOffset + 1}–${Math.min(
+                  `Showing ${total === 0 ? 0 : startOffset + 1}–${Math.min(
                     startOffset + rowsPerPage,
-                    assets.length,
-                  )} of ${assets.length} records`,
+                    total,
+                  )} of ${total} records`,
                 )}
               </div>
 

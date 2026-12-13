@@ -435,4 +435,53 @@ export interface SiemPushOut {
   target: string;
 }
 
+export interface SiteFleetItem {
+  site_id: string;
+  site_name: string;
+  industry: string | null;
+  timezone: string;
+  total_assets: number;
+  verified_assets: number;
+  verified_pct: number;
+  sensors_total: number;
+  sensors_online: number;
+  open_critical: number;
+  open_high: number;
+  open_total: number;
+  health_score: number;
+  grade: "A" | "B" | "C" | "D" | "F";
+}
+
+export interface FleetOverview {
+  organization_id: string;
+  organization_name: string;
+  total_sites: number;
+  total_assets: number;
+  total_open_risks: number;
+  average_health_score: number;
+  sites: SiteFleetItem[];
+}
+
+export interface AsyncAnalysisJobOut {
+  job_id: string;
+  sensor_id: string;
+  filename: string;
+  status: "queued" | "running" | "completed" | "failed";
+  submitted_at: string;
+  completed_at: string | null;
+  error: string | null;
+  result: SensorUploadAnalyzeResult | null;
+}
+
+export interface SsoConfigOut {
+  local_auth_enabled: boolean;
+  totp_mfa_supported: boolean;
+  ldap_enabled: boolean;
+  ldap_server_url: string | null;
+  oidc_enabled: boolean;
+  oidc_issuer_url: string | null;
+  oidc_provider_name: string | null;
+}
+
+
 
