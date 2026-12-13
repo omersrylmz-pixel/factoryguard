@@ -35,6 +35,8 @@ INDUSTRIAL_PROTOCOLS = {
     "fox",
     "ads",
     "codesys",
+    "deltav",
+    "vnetip",
 }
 
 
@@ -118,6 +120,8 @@ INDUSTRIAL_OUI_VENDORS: dict[str, str] = {
     "00:1c:c4": "Tridium / Niagara (BMS)",
     "00:01:fc": "Keyence Corporation",
     "00:12:5e": "Unitronics PLC",
+    "00:00:a7": "Emerson Process Management (DeltaV)",
+    "00:20:38": "Emerson Process Management (DeltaV)",
 }
 
 
