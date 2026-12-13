@@ -35,6 +35,8 @@ PORT_HINTS = {
     4911: "fox?",
     48898: "ads?",
     11740: "codesys?",
+    18507: "deltav?",
+    34378: "vnetip?",
 }
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 

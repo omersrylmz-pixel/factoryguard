@@ -35,6 +35,8 @@ _PORT_SERVICE_MAP: dict[int, str] = {
     4911: "fox",
     48898: "ads",
     11740: "codesys",
+    18507: "deltav",
+    34378: "vnetip",
     3389: "rdp",
     5900: "vnc",
     22: "ssh",
@@ -304,6 +306,22 @@ def _inspect_industrial_payload(dport: int, sport: int, payload: bytes) -> tuple
         if payload[:4] == b"\x00\x01\x17\xe8":
             return "codesys", "codesys.v3_block"
 
+    # 19. Emerson DeltaV DCS Control Network (UDP Port 18507, 0xFACE header magic + message type)
+    if (dport == 18507 or sport == 18507) and len(payload) >= 12:
+        magic, msg_type = struct.unpack("!HH", payload[:4])
+        if magic == 0xFACE:
+            if msg_type in (0x0002, 0x0006):
+                return "deltav", "deltav.control_write"
+            return "deltav", "deltav.controller_sync"
+
+    # 20. Yokogawa CENTUM VP Vnet/IP DCS (UDP Port 34378, ASCII "VNIP" header + version 0x01)
+    if (dport == 34378 or sport == 34378) and len(payload) >= 8:
+        if payload[:4] == b"VNIP" and payload[4] == 0x01:
+            frame_type = payload[5]
+            if frame_type in (0x02, 0x05):
+                return "vnetip", "vnetip.control_write"
+            return "vnetip", "vnetip.cyclic_data"
+
     return None, None
 
 
@@ -386,6 +404,8 @@ _DANGEROUS_DPI_PREFIXES = (
     "iec104.command_asdu_",
     "ads.write.request",
     "ads.write_control.request",
+    "deltav.control_write",
+    "vnetip.control_write",
 )
 
 
