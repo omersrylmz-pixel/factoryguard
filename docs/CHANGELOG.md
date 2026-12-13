@@ -77,6 +77,14 @@
   - **9 Kurallı Risk Motoru, Backend MITRE & Semantik CISA KEV (P1):** `PURDUE_VIOLATION`, `CLEARTEXT_OT_ADMIN` ve `DANGEROUS_OT_COMMAND` kuralları; tüm kurallarda backend tabanlı MITRE ATT&CK® for ICS taktik/teknik eşleştirmesi; `vulnerabilities/version_match.py` semantik firmware sürüm aralığı eşleştiricisi (`<4.5.0`, `>=2.0.0,<2.9.4`, `2.9.*`) ve CISA ICS-CERT KEV tohumlama uç noktası (`POST /api/v1/vulnerabilities/seed-kev`).
   - **Kurumsal Güvenlik, Operasyon, Vitest & PostgreSQL CI (P1–P3):** Alembic migration (`20261212_e58a91c34f02`) ile 8 kiracı tablosunda **PostgreSQL Row-Level Security (`RLS`)**, kalıcı giriş kilitleme (`failed_login_attempts`, `locked_until`) ve **RFC 6238 TOTP MFA** (`auth/totp.py`); arka plan veri saklama ve periyodik risk zamanlayıcısı (`app/modules/maintenance.py`); canlı SIEM UDP Syslog (RFC 5424 + CEF) ve HTTPS Webhook iletimi (`POST /api/v1/reports/push-siem`); `backup_db.ps1` / `restore_db.ps1` yedekleme betikleri; ortak `download.ts` yardımcısı, `lenis` temizliği, **Vitest** test paketi (`4/4` başarılı) ve `postgres:16` servis konteynerli `.github/workflows/ci.yml` (**69/69 PostgreSQL backend testi** başarılı).
 
+## 2026-12-13
+- Faz 12 (Ürünleştirme, Veri Güdümlü Osiloskop, Multi-Site Filo Konsolu, Async İş Kuyruğu & Saha Cihazı Paketlemesi):
+  - **Sıfır-Simülasyonlu Osiloskop, Onboarding & Modülerleştirme:** `frontend/src/utils/telemetryWaveform.ts` ve `SpanTelemetryOscilloscope.tsx` ile sabit SVG dalgalarının gerçek L7 oturum hacimleri ve baseline onay yüzdelerinden üretilmesi; boş veritabanı destekli 3 adımlı `OnboardingWizard.tsx`; `PurdueFlowNodes.tsx` ayrıştırmasıyla büyük sayfa dosyalarının küçültülmesi (**7/7 Vitest testi** başarılı).
+  - **Multi-Site Filo Konsolu & Sunucu Taraflı Sayfalama:** `GET /api/v1/organizations/{id}/fleet-overview` uç noktası, `MultiSiteFleetCard.tsx` fabrika karşılaştırma tablosu ve `GET /api/v1/assets` üzerinde `1000` kayda kadar sunucu taraflı SQL sayfalama (`limit` + `offset` + `site_id`).
+  - **Bloklamayan PCAP İş Kuyruğu, CLI Break-Glass & Kurumsal SSO:** `backend/app/modules/sensors/jobs.py` ile `POST /api/v1/sensors/{id}/analyze-async` (`202 Accepted`) ve `GET /api/v1/sensors/jobs/{job_id}`; hava boşluklu OT kurtarma için `python -m app.cli reset-password --clear-mfa`; LDAP/AD ve OIDC SSO yapılandırma uç noktası (`GET /api/v1/auth/sso-config`).
+  - **Saha Sensör Cihazı Kurulumu, TLS 1.3 & Mühendis Kılavuzu:** Ubuntu Server 24.04 LTS üzerinde SPAN arayüzünü donanım/çekirdek seviyesinde `0-IP / -arp / promisc` moduna kilitleyen `deployment/appliance/install-sensor-appliance.sh`, üretim HTTPS ters vekili (`deployment/nginx/nginx-tls.conf`, `deployment/compose.tls.yaml`) ve `docs/FIELD_ENGINEER_GUIDE.md` (**71/71 PostgreSQL backend testi** + **45/45 sensör testi** başarılı).
+
+
 
 
 

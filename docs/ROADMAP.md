@@ -16,6 +16,7 @@
 | Faz 9 — Saha/Robotik DPI & Dışa Aktarım | EtherCAT, HART-IP, Omron FINS, Mitsubishi MELSEC L7 DPI, KUKA/FANUC/Yaskawa OUI, Topoloji/SPAN JSON & Audit CSV | 14 protokol pasif DPI + tam denetim çıktıları | ✅ Tamamlandı |
 | Faz 10 — BMS/PLC Runtime DPI & Adli Çıktılar | GE SRTP, Niagara Fox, Beckhoff ADS/AMS, CODESYS V3 L7 DPI, BMS OUI, Risk JSON & Cihaz Adli Dosyası JSON | 18 protokol pasif DPI + SOC/SOAR entegrasyon çıktıları | ✅ Tamamlandı |
 | Faz 11 — Veri Bütünlüğü, 7/24 Sensör, 9 Kural & Kurumsal Güvenlik | Zero-Trust firewall kilidi, gerçek backend FR1–FR7 hesabı, `SensorWatchDaemon` + systemd, IPv6 + TCP reassembly + kritik OT yazma DPI, 9 kural + semantik CISA KEV, TOTP MFA, kalıcı DB kilitleme, PostgreSQL RLS, canlı SIEM Syslog/Webhook, Vitest + PostgreSQL CI | Uçtan uca sıfır simülasyonlu saha güvenlik cihazı standardı | ✅ Tamamlandı |
+| Faz 12 — Ürünleştirme, Multi-Site Filo, Async Kuyruk & Saha Cihazı | Gerçek oturum verili osiloskop (`telemetryWaveform.ts`), 3 adımlı `OnboardingWizard`, sayfa modülerleştirmesi, Multi-Site filo konsolu (`fleet-overview`), sunucu taraflı SQL sayfalama, bloklamayan `analyze-async` iş kuyruğu, CLI Break-Glass parola/MFA sıfırlama, LDAP/OIDC SSO hazırlığı, `install-sensor-appliance.sh` (`0-Tx` NIC), TLS 1.3 Nginx ve `FIELD_ENGINEER_GUIDE.md` | Çok tesisli kurumsal dağıtım ve fiziksel SPAN saha kurulumuna hazır | ✅ Tamamlandı |
 
 ## Sonraki Hedefler (Pilot & Ölçekleme)
 - Gerçek fabrika SPAN / TAP saha pilotu (Ubuntu Server LTS + Zeek canlı arayüz dinleme)

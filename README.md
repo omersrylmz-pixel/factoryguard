@@ -18,9 +18,10 @@ FactoryGuard Lite, üretim tesislerindeki PLC, HMI, SCADA sunucusu, RTU ve endü
 
 ### 2. İnteraktif OT Komuta Konsolu & Sıfır-Güven (Zero-Trust) Görselleştirme
 - **Genel Bakış & Kanıta Dayalı Telemetri:**
-  - Tıklanabilir **SPAN Telemetri Osiloskopu** & protokol spektrum kumandası.
+  - Veritabanındaki gerçek L7 oturum hacimlerinden ve baseline onay oranından çizilen **Veri Güdümlü SPAN Oturum Osiloskopu** (`telemetryWaveform.ts`) ve 3 adımlı **İlk Kurulum Sihirbazı (`OnboardingWizard`)**.
+  - Holding / çoklu fabrika operasyonları için tesis bazlı güvenlik duruş notu (`A–F`), doğrulama yüzdesi ve sensör sağlığını gösteren **Çok Tesisli (Multi-Site) Fabrika Filo Konsolu** (`GET /api/v1/organizations/{id}/fleet-overview`).
   - **Çok Boyutlu Radyal Güvenlik Kadranı** (`0–100`, `A–F`), hedef duruş eşiği (`85/100`), **What-If skor simülasyonu** ve 4 eksende gerçek etkilenen cihaz oranlarına dayalı tek tıkla iyileştirme.
-  - Satır içi cihaz tezgahına (Workbench) sahip **ISA-95 / Purdue Katmanları** ve **Donanım Üreticisi** çubukları.
+  - Satır içi cihaz tezgahına (Workbench) sahip **ISA-95 / Purdue Katmanları** ve `1000` kayda kadar sunucu taraflı SQL sayfalamalı **Varlık Envanteri**.
 - **React Flow (`@xyflow/react`) Ağ Topolojisi & Blast Radius:**
   - `Purdue L3/IT` → `L2 SCADA/HMI` → `L1/L0 PLC` alt-akış grupları, animasyonlu trafik akışları, **Blast Radius (Etki Alanı)** odaklanma modu ve sağdan kayan inceleme çekmecesi (`SlideOverDrawer`).
   - **Sıfır-Güven (Zero-Trust) Kilitli IEC 62443 Güvenlik Duvarı Kural Üretici:** Onaysız hiçbir akışı beyaz listeye almayan güvenlik kilidiyle yalnızca mühendis onaylı baseline akışlarından **FortiGate (`FortiOS`)**, **Palo Alto (`PAN-OS`)**, **Cisco Industrial ACL** ve **Linux `nftables`** kural çıktısı.

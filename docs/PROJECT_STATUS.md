@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–11 (7/24 Sensör Daemon, 9 Kurallı Risk Motoru, Zero-Trust Firewall, TOTP MFA, PostgreSQL RLS & Tam CI) ✅ TAMAMLANDI · Son güncelleme: 2026-12-12
+**Güncel aşama:** Aşama 6 + Faz 1–12 (Veri Güdümlü Osiloskop, Onboarding, Multi-Site Filo Konsolu, Async PCAP Kuyruğu, 0-Tx Sensör Cihazı Kurulumu & TLS 1.3) ✅ TAMAMLANDI · Son güncelleme: 2026-12-13
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -43,9 +43,14 @@ Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp
   - **7/24 Sensör & Derin DPI (P1):** `SensorWatchDaemon` (`python -m sensor.cli watch`) + `factoryguard-sensor.service` systemd birimi, **IPv6 (`0x86DD`)**, 4 KB çok segmentli **TCP akış birleştirme**, porttan bağımsız L7 imza yakalama, Zeek `dnp3.log` / `s7comm.log` ayrıştırma, 5 protokolde kritik yazma/durdurma komutu tespiti ve base64 şişmesi olmayan akışlı ikili PCAP yükleme (`POST /api/v1/sensors/{id}/analyze-stream`).
   - **9 Kurallı Risk Motoru & Semantik CISA KEV (P1):** `PURDUE_VIOLATION`, `CLEARTEXT_OT_ADMIN` ve `DANGEROUS_OT_COMMAND` kuralları, backend MITRE ATT&CK® for ICS eşleştirmesi, semantik firmware sürüm aralığı eşleştiricisi (`version_match.py`) ve CISA ICS-CERT KEV beslemesi (`POST /api/v1/vulnerabilities/seed-kev`).
   - **Kurumsal Güvenlik, Operasyon & CI (P1–P3):** **RFC 6238 TOTP MFA**, PostgreSQL kalıcı giriş kilitleme, 8 kiracı tablosunda **PostgreSQL Row-Level Security (`RLS`)**, arka plan veri saklama ve risk zamanlayıcısı (`maintenance.py`), canlı SIEM UDP Syslog (RFC 5424 + CEF) / Webhook iletimi (`POST /api/v1/reports/push-siem`), PostgreSQL yedekleme/geri yükleme betikleri, **Vitest** test paketi ve `postgres:16` servis konteynerli GitHub Actions CI.
+- **Faz 12 (Ürünleştirme, Veri Güdümlü Osiloskop, Multi-Site Filo, Async İş Kuyruğu & Saha Cihazı Kurulumu):**
+  - **Gerçek Oturum Osiloskopu, Onboarding & Modülerleştirme:** `telemetryWaveform.ts`, `SpanTelemetryOscilloscope.tsx`, 3 adımlı `OnboardingWizard.tsx` ve `PurdueFlowNodes.tsx` ile sıfır simülasyonlu dalga grafikleri ve büyük sayfa dosyalarının parçalanması.
+  - **Multi-Site Filo Konsolu & Büyük Ölçek Sayfalama:** `GET /api/v1/organizations/{id}/fleet-overview`, `MultiSiteFleetCard.tsx` ve `1000` kayda kadar sunucu taraflı SQL sayfalama.
+  - **Bloklamayan PCAP İş Kuyruğu, CLI Break-Glass & Kurumsal SSO:** `POST /api/v1/sensors/{id}/analyze-async` (`202 Accepted`) + `/jobs/{job_id}`, `python -m app.cli reset-password --clear-mfa` ve `GET /api/v1/auth/sso-config` (LDAP/AD + OIDC hazırlığı).
+  - **0-Tx Saha Cihazı, TLS 1.3 & Kılavuz:** `deployment/appliance/install-sensor-appliance.sh`, `deployment/nginx/nginx-tls.conf`, `deployment/compose.tls.yaml` ve `docs/FIELD_ENGINEER_GUIDE.md`.
 
 ## Son test ve derleme sonuçları
 - Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **45 passed**.
-- Backend entegrasyon ve güvenlik testleri (gerçek PostgreSQL 16 `factoryguard_test` + Alembic upgrade/downgrade + RLS): `pytest -q` → **69 passed**.
-- Frontend Vitest birim testleri: `npm test` → **4 passed**.
+- Backend entegrasyon ve güvenlik testleri (gerçek PostgreSQL 16 `factoryguard_test` + Alembic upgrade/downgrade + RLS): `pytest -q` → **71 passed**.
+- Frontend Vitest birim testleri: `npm test` → **7 passed**.
 - Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.
