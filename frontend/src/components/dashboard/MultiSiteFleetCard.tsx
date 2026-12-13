@@ -2,11 +2,30 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useLang } from "../../i18n";
 import { api } from "../../services/api";
-import type { FleetOverview } from "../../types/api";
+import type { FleetOverview, SiteFleetItem } from "../../types/api";
+import { downloadCsvFile } from "../../utils/download";
 import { Badge, Button, Card, Empty } from "../ui";
 
 interface Props {
   orgId: string | undefined;
+}
+
+export function buildFleetCsvRows(sites: ReadonlyArray<SiteFleetItem>): (string | number)[][] {
+  return sites.map((st) => [
+    st.site_name,
+    st.industry ?? "Industrial Plant",
+    st.timezone,
+    st.grade,
+    st.health_score,
+    st.verified_assets,
+    st.total_assets,
+    st.verified_pct,
+    st.sensors_online,
+    st.sensors_total,
+    st.open_critical,
+    st.open_high,
+    st.open_total,
+  ]);
 }
 
 export function MultiSiteFleetCard({ orgId }: Props) {
@@ -20,6 +39,29 @@ export function MultiSiteFleetCard({ orgId }: Props) {
   const fleet = fleetQuery.data;
   const sites = fleet?.sites ?? [];
 
+  function handleExportFleetCsv() {
+    if (sites.length === 0) return;
+    downloadCsvFile(
+      "factoryguard-multisite-fleet.csv",
+      [
+        "Site Name",
+        "Industry",
+        "Timezone",
+        "Grade",
+        "Health Score",
+        "Verified Assets",
+        "Total Assets",
+        "Verified %",
+        "Online Sensors",
+        "Total Sensors",
+        "Open Critical",
+        "Open High",
+        "Open Total",
+      ],
+      buildFleetCsvRows(sites),
+    );
+  }
+
   return (
     <Card
       title={t(
@@ -31,23 +73,30 @@ export function MultiSiteFleetCard({ orgId }: Props) {
         "Per-site security posture grade, inventory verification ratio, online passive sensors and open critical/high risk breakdown",
       )}
       actions={
-        fleet && (
-          <Badge
-            tone={
-              fleet.average_health_score >= 75
-                ? "emerald"
-                : fleet.average_health_score >= 45
-                  ? "amber"
-                  : "red"
-            }
-            dot
-          >
-            {t(
-              `Filo Ort. Skor: ${fleet.average_health_score}/100`,
-              `Fleet Avg Score: ${fleet.average_health_score}/100`,
-            )}
-          </Badge>
-        )
+        <div className="flex flex-wrap items-center gap-2">
+          {fleet && (
+            <Badge
+              tone={
+                fleet.average_health_score >= 75
+                  ? "emerald"
+                  : fleet.average_health_score >= 45
+                    ? "amber"
+                    : "red"
+              }
+              dot
+            >
+              {t(
+                `Filo Ort. Skor: ${fleet.average_health_score}/100`,
+                `Fleet Avg Score: ${fleet.average_health_score}/100`,
+              )}
+            </Badge>
+          )}
+          {sites.length > 0 && (
+            <Button size="sm" variant="secondary" onClick={handleExportFleetCsv}>
+              {t("↓ Filo CSV", "↓ Export Fleet CSV")}
+            </Button>
+          )}
+        </div>
       }
       noPadding
     >

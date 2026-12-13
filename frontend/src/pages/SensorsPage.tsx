@@ -56,6 +56,8 @@ const SUPPORTED_PROTOCOLS = [
   "FOX",
   "ADS",
   "CODESYS",
+  "DELTAV",
+  "VNETIP",
 ];
 
 export default function SensorsPage() {
@@ -669,7 +671,11 @@ export default function SensorsPage() {
                                                       ? "Beckhoff ADS Read · AMS Port 851 IndexGroup=0x4020 PLC Symbol Read [TCP:48898]"
                                                       : p === "CODESYS"
                                                         ? "CODESYS V3 Block Driver · Magic=0x000117E8 Runtime Service Call [TCP:11740]"
-                                                        : `${p} Session Frame · Ack=1 · Win=64240`;
+                                                        : p === "DELTAV"
+                                                          ? "Emerson DeltaV DCS · Magic=0xFACE Controller Module Sync [UDP:18507]"
+                                                          : p === "VNETIP"
+                                                            ? "Yokogawa CENTUM VP Vnet/IP · Header='VNIP' v1 Cyclic Control Bus [UDP:34378]"
+                                                            : `${p} Session Frame · Ack=1 · Win=64240`;
                   const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
                   const timeStr = e.last_seen_at
                     ? new Date(e.last_seen_at).toLocaleTimeString("tr-TR", {
@@ -822,7 +828,17 @@ export default function SensorsPage() {
                                               "CODESYS V3 Block Driver Header · Magic 0x000117E8 · Port TCP/11740",
                                               "IEC 61131-3 Runtime · Online Login / Download / Variable Access Services",
                                             ]
-                                          : [
+                                          : p === "DELTAV"
+                                            ? [
+                                                "Emerson DeltaV DCS Control Bus Header · Magic 0xFACE · Port UDP/18507",
+                                                "Controller / ProPlus Engineering Station Module Sync & Control Write",
+                                              ]
+                                            : p === "VNETIP"
+                                              ? [
+                                                  "Yokogawa CENTUM VP Vnet/IP Frame · Header 'VNIP' v1 · Port UDP/34378",
+                                                  "Field Control Station (FCS) & Human Interface Station (HIS) Real-Time Control Bus",
+                                                ]
+                                              : [
                                               `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
                                               `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
                                               `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,

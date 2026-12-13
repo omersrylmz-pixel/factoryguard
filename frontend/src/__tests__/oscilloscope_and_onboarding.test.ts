@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildFleetCsvRows } from "../components/dashboard/MultiSiteFleetCard";
 import { computeOnboardingProgress } from "../components/dashboard/OnboardingWizard";
 import type { CommunicationEdge } from "../types/api";
 import { buildTelemetryWaveform } from "../utils/telemetryWaveform";
@@ -90,5 +91,45 @@ describe("3-Step First-Run Onboarding Wizard Progress", () => {
     expect(ready.completedSteps).toBe(3);
     expect(ready.progressPct).toBe(100);
     expect(ready.allComplete).toBe(true);
+  });
+});
+
+describe("Multi-Site Fleet CSV Row Formatter", () => {
+  it("formats site fleet posture metrics into ordered tabular CSV rows", () => {
+    const rows = buildFleetCsvRows([
+      {
+        site_id: "s-1",
+        site_name: "Gebze Rafineri DCS",
+        industry: "Petrokimya",
+        timezone: "Europe/Istanbul",
+        total_assets: 48,
+        verified_assets: 44,
+        verified_pct: 92,
+        sensors_total: 2,
+        sensors_online: 2,
+        open_critical: 0,
+        open_high: 1,
+        open_total: 3,
+        health_score: 88,
+        grade: "A",
+      },
+    ]);
+    expect(rows).toEqual([
+      [
+        "Gebze Rafineri DCS",
+        "Petrokimya",
+        "Europe/Istanbul",
+        "A",
+        88,
+        44,
+        48,
+        92,
+        2,
+        2,
+        0,
+        1,
+        3,
+      ],
+    ]);
   });
 });
