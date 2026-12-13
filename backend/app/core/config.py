@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     enable_background_scheduler: bool = True
     scheduler_interval_seconds: int = 300
 
+    # Kurumsal Dizin & SSO (LDAP / Active Directory & OIDC) Bağlayıcı Ayarları
+    ldap_server_url: str | None = None
+    ldap_base_dn: str | None = None
+    oidc_issuer_url: str | None = None
+    oidc_client_id: str | None = None
+    oidc_provider_name: str = "Kurumsal OIDC / Entra ID"
+
     @model_validator(mode="after")
     def _check_production(self):
         if self.env == "production":

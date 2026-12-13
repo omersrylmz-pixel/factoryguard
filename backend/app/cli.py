@@ -363,6 +363,33 @@ def seed_demo(
         return {"email": email_norm, "password": password, "organization": org.name}
 
 
+def reset_user_password(email: str, new_password: str, clear_mfa: bool = False) -> User:
+    """Hava boşluklu (air-gapped) OT ortamlarında yönetici parola/kilit/MFA kurtarma (Break-Glass) komutu."""
+    email_norm = validate_email(email, check_deliverability=False).normalized.lower()
+    if len(new_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Parola en az {MIN_PASSWORD_LENGTH} karakter olmalı")
+    with get_sessionmaker()() as db:
+        user = db.scalar(select(User).where(User.email == email_norm))
+        if user is None:
+            raise ValueError(f"{email_norm} kullanıcısı bulunamadı")
+        user.password_hash = hash_password(new_password)
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        if clear_mfa:
+            user.mfa_enabled = False
+            user.mfa_secret = None
+        record(
+            db,
+            "cli.reset_password",
+            user_id=user.id,
+            target_type="user",
+            target_id=user.id,
+            metadata={"clear_mfa": clear_mfa},
+        )
+        db.commit()
+        return user
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="factoryguard")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -370,6 +397,11 @@ def main(argv=None) -> int:
     c.add_argument("--email", required=True)
     c.add_argument("--full-name", required=True)
     c.add_argument("--org-name", required=True)
+
+    r = sub.add_parser("reset-password", help="Çevrimdışı OT parola, kilit ve MFA sıfırlama (Break-Glass)")
+    r.add_argument("--email", required=True)
+    r.add_argument("--password", default=None, help="Belirtilmezse güvenli istemle sorulur")
+    r.add_argument("--clear-mfa", action="store_true", help="TOTP MFA kilidini de sıfırla")
 
     s = sub.add_parser("seed-demo", help="Gerçek PCAP ve örnek OT topolojisiyle demo verisi yükle")
     s.add_argument("--email", default="admin@factoryguard.com")
@@ -384,6 +416,16 @@ def main(argv=None) -> int:
             f"Demo ortamı hazır: e-posta={info['email']} parola={info['password']} "
             f"organizasyon={info['organization']}"
         )
+        return 0
+
+    if a.cmd == "reset-password":
+        pw = a.password or os.environ.get("FG_RESET_PASSWORD") or getpass.getpass("Yeni Parola: ")
+        try:
+            u = reset_user_password(a.email, pw, clear_mfa=bool(a.clear_mfa))
+        except (ValueError, EmailNotValidError) as exc:
+            print(f"HATA: {exc}", file=sys.stderr)
+            return 1
+        print(f"Parola sıfırlandı ve hesap kilidi kaldırıldı: {u.email} (mfa_enabled={u.mfa_enabled})")
         return 0
 
     password = os.environ.get("FG_INITIAL_PASSWORD") or getpass.getpass("Parola: ")

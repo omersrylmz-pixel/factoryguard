@@ -210,3 +210,21 @@ def mfa_disable(body: MfaCodeRequest, user: CurrentUser, request: Request, db: D
     record(db, "auth.mfa_disabled", user_id=user.id, target_type="user", target_id=user.id, ip_address=client_ip(request))
     db.commit()
     return UserOut(id=user.id, email=user.email, full_name=user.full_name, mfa_enabled=False)
+
+
+@router.get("/sso-config")
+def get_sso_config() -> dict[str, object]:
+    """Kurumsal kimlik doğrulama yeteneklerini (Yerel Argon2id, RFC 6238 TOTP, LDAP/AD ve OIDC SSO) döndürür."""
+    s = get_settings()
+    ldap_enabled = bool(s.ldap_server_url and s.ldap_base_dn)
+    oidc_enabled = bool(s.oidc_issuer_url and s.oidc_client_id)
+    return {
+        "local_auth_enabled": True,
+        "totp_mfa_supported": True,
+        "ldap_enabled": ldap_enabled,
+        "ldap_server_url": s.ldap_server_url if ldap_enabled else None,
+        "oidc_enabled": oidc_enabled,
+        "oidc_issuer_url": s.oidc_issuer_url if oidc_enabled else None,
+        "oidc_provider_name": s.oidc_provider_name if oidc_enabled else None,
+    }
+

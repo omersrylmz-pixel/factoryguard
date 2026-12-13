@@ -573,3 +573,74 @@ async def analyze_sensor_stream(
         open_risks_total=open_risks,
     )
 
+
+@router.post("/{sensor_id}/analyze-async", status_code=status.HTTP_202_ACCEPTED)
+async def analyze_sensor_async_job(
+    sensor_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    ctx: AnalystTenant,
+    filename: str | None = None,
+) -> dict[str, object]:
+    """Büyük PCAP/Zeek dosyalarını HTTP işçisini bloklamadan arka plan iş kuyruğuna alır (202 Accepted)."""
+    from fastapi import BackgroundTasks
+    from app.modules.sensors.jobs import execute_capture_analysis_job, job_registry
+
+    sensor = _get_sensor_or_404(db, ctx, sensor_id)
+    max_stream_bytes = 50 * 1024 * 1024
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_stream_bytes:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "Arka plan analiz dosyası en fazla 50 MB olabilir",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Gönderilen ikili akış boş")
+
+    label = (request.headers.get("X-Filename") or filename or "async-capture.pcap").strip()
+    job = job_registry.create(
+        organization_id=ctx.organization_id,
+        sensor_id=sensor.id,
+        filename=label,
+    )
+
+    bg = BackgroundTasks()
+    bg.add_task(
+        execute_capture_analysis_job,
+        job_id=job.job_id,
+        organization_id=ctx.organization_id,
+        sensor_id=sensor.id,
+        user_id=ctx.user.id,
+        filename=label,
+        raw_bytes=raw_bytes,
+        ip_address=client_ip(request),
+    )
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content=job.to_dict(),
+        background=bg,
+    )
+
+
+@router.get("/jobs/{job_id}")
+def get_analysis_job_status(
+    job_id: str,
+    ctx: Tenant,
+) -> dict[str, object]:
+    """Arka plan PCAP/Zeek analiz işinin durumunu ve tamamlandığında özet sonucunu döndürür."""
+    from app.modules.sensors.jobs import job_registry
+
+    job = job_registry.get_for_org(job_id, ctx.organization_id)
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Analiz işi bulunamadı")
+    return job.to_dict()
+
+

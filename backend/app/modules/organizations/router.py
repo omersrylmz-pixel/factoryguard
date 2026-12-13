@@ -285,3 +285,114 @@ def trigger_organization_maintenance(
     )
     db.commit()
     return result
+
+
+class SiteFleetOut(BaseModel):
+    site_id: uuid.UUID
+    site_name: str
+    industry: str | None
+    timezone: str
+    total_assets: int
+    verified_assets: int
+    verified_pct: int
+    sensors_total: int
+    sensors_online: int
+    open_critical: int
+    open_high: int
+    open_total: int
+    health_score: int
+    grade: str
+
+
+class FleetOverviewOut(BaseModel):
+    organization_id: uuid.UUID
+    organization_name: str
+    total_sites: int
+    total_assets: int
+    total_open_risks: int
+    average_health_score: int
+    sites: list[SiteFleetOut]
+
+
+@router.get("/{org_id}/fleet-overview", response_model=FleetOverviewOut)
+def get_fleet_overview(
+    org_id: uuid.UUID,
+    db: DbSession,
+    user: CurrentUser,
+) -> FleetOverviewOut:
+    """Çok tesisli (Multi-Site) holding / MSSP konsolu için fabrika bazlı güvenlik duruşu ve sensör özeti."""
+    from datetime import UTC
+    from app.models import Asset, RiskFinding, Sensor, Site
+    from app.modules.sensors.router import compute_connectivity
+
+    _membership_or_404(db, org_id, user)
+    org = db.get(Organization, org_id)
+    sites = list(
+        db.scalars(select(Site).where(Site.organization_id == org_id).order_by(Site.name)).all()
+    )
+    assets = list(db.scalars(select(Asset).where(Asset.organization_id == org_id)).all())
+    sensors = list(db.scalars(select(Sensor).where(Sensor.organization_id == org_id)).all())
+    open_risks = list(
+        db.scalars(
+            select(RiskFinding).where(
+                RiskFinding.organization_id == org_id,
+                RiskFinding.status.in_(("open", "investigating")),
+            )
+        ).all()
+    )
+
+    asset_site_map = {a.id: a.site_id for a in assets}
+    now = datetime.now(UTC)
+
+    site_items: list[SiteFleetOut] = []
+    for s in sites:
+        s_assets = [a for a in assets if a.site_id == s.id]
+        s_verified = sum(1 for a in s_assets if a.is_verified)
+        s_ver_pct = int(round((s_verified / len(s_assets)) * 100)) if s_assets else 100
+        s_sensors = [sn for sn in sensors if sn.site_id == s.id]
+        s_online = sum(1 for sn in s_sensors if compute_connectivity(sn, now=now)[1])
+
+        s_risks = [r for r in open_risks if asset_site_map.get(r.asset_id) == s.id]
+        crit = sum(1 for r in s_risks if r.severity == "critical")
+        high = sum(1 for r in s_risks if r.severity == "high")
+        med = sum(1 for r in s_risks if r.severity == "medium")
+        low = sum(1 for r in s_risks if r.severity == "low")
+        unver_penalty = min(15, round((1.0 - (s_verified / len(s_assets))) * 15)) if s_assets else 0
+        deduction = crit * 18 + high * 10 + med * 4 + low * 1 + unver_penalty
+        score = max(0, min(100, 100 - deduction))
+        grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "F"
+
+        site_items.append(
+            SiteFleetOut(
+                site_id=s.id,
+                site_name=s.name,
+                industry=s.industry,
+                timezone=s.timezone,
+                total_assets=len(s_assets),
+                verified_assets=s_verified,
+                verified_pct=s_ver_pct,
+                sensors_total=len(s_sensors),
+                sensors_online=s_online,
+                open_critical=crit,
+                open_high=high,
+                open_total=len(s_risks),
+                health_score=score,
+                grade=grade,
+            )
+        )
+
+    avg_score = (
+        int(round(sum(i.health_score for i in site_items) / len(site_items)))
+        if site_items
+        else 100
+    )
+    return FleetOverviewOut(
+        organization_id=org_id,
+        organization_name=org.name if org else "",
+        total_sites=len(site_items),
+        total_assets=len(assets),
+        total_open_risks=len(open_risks),
+        average_health_score=avg_score,
+        sites=site_items,
+    )
+
