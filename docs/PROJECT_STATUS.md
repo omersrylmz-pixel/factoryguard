@@ -1,6 +1,6 @@
 # PROJECT STATUS
 
-**Güncel aşama:** Aşama 6 + Faz 1–12 (Veri Güdümlü Osiloskop, Onboarding, Multi-Site Filo Konsolu, Async PCAP Kuyruğu, 0-Tx Sensör Cihazı Kurulumu & TLS 1.3) ✅ TAMAMLANDI · Son güncelleme: 2026-12-13
+**Güncel aşama:** Aşama 6 + Faz 1–13 (20 Protokollü PLC/DCS/IIoT Pasif L7 DPI, Multi-Site Filo Konsolu, Async Kuyruk & 0-Tx Saha Cihazı) ✅ TAMAMLANDI · Son güncelleme: 2026-12-13
 
 ## Ortam
 | Bileşen | Sürüm / durum |
@@ -48,9 +48,11 @@ Gerçek Zeek 9.0.1 PCAP çıktısından (`MODBUS-TestDataPart1.pcap`) başlayıp
   - **Multi-Site Filo Konsolu & Büyük Ölçek Sayfalama:** `GET /api/v1/organizations/{id}/fleet-overview`, `MultiSiteFleetCard.tsx` ve `1000` kayda kadar sunucu taraflı SQL sayfalama.
   - **Bloklamayan PCAP İş Kuyruğu, CLI Break-Glass & Kurumsal SSO:** `POST /api/v1/sensors/{id}/analyze-async` (`202 Accepted`) + `/jobs/{job_id}`, `python -m app.cli reset-password --clear-mfa` ve `GET /api/v1/auth/sso-config` (LDAP/AD + OIDC hazırlığı).
   - **0-Tx Saha Cihazı, TLS 1.3 & Kılavuz:** `deployment/appliance/install-sensor-appliance.sh`, `deployment/nginx/nginx-tls.conf`, `deployment/compose.tls.yaml` ve `docs/FIELD_ENGINEER_GUIDE.md`.
+- **Faz 13 (20 Protokollü Proses Kontrol / DCS L7 DPI & Filo CSV Dışa Aktarımı):**
+  - `Emerson DeltaV DCS (UDP:18507, 0xFACE)` ve `Yokogawa CENTUM VP Vnet/IP (UDP:34378, VNIP)` pasif L7 DPI imza çözümleyicileri, kontrol yazma (`deltav.control_write`, `vnetip.control_write`) tespiti, `Emerson Process Management` OUI kayıtları ve Multi-Site Filo CSV dışa aktarımı.
 
 ## Son test ve derleme sonuçları
-- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **45 passed**.
+- Sensör testleri: `.venv/Scripts/python -m pytest sensor -q` → **47 passed**.
 - Backend entegrasyon ve güvenlik testleri (gerçek PostgreSQL 16 `factoryguard_test` + Alembic upgrade/downgrade + RLS): `pytest -q` → **71 passed**.
-- Frontend Vitest birim testleri: `npm test` → **7 passed**.
+- Frontend Vitest birim testleri: `npm test` → **8 passed**.
 - Frontend tip kontrolü ve üretim derlemesi: `npm run build` (`tsc -b && vite build`) → **0 hata, 0 chunk boyutu uyarısı**.

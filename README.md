@@ -8,10 +8,10 @@ FactoryGuard Lite, üretim tesislerindeki PLC, HMI, SCADA sunucusu, RTU ve endü
 
 ## Temel Yetenekler
 
-### 1. Pasif Sensör, 7/24 İzleme Servisi & 18 Protokollü Derin Paket Analizi (L7 DPI)
+### 1. Pasif Sensör, 7/24 İzleme Servisi & 20 Protokollü Derin Paket Analizi (L7 DPI)
 - **7/24 Sürekli Pasif Sensör Servisi (`SensorWatchDaemon`):** `python -m sensor.cli watch` ve Ubuntu Server LTS `systemd` servisi (`deployment/systemd/factoryguard-sensor.service`) ile Zeek log dizinlerini ve PCAP spool klasörünü SHA-256 içerik takibi ve periyodik heartbeat ile kesintisiz izleme.
 - **IPv4 + IPv6, TCP Akış Birleştirme & Porttan Bağımsız L7 DPI:** Çok segmentli TCP akışı birleştirme (4 KB pencere), standart dışı portlarda yüksek güvenli imza yakalama ve base64 şişmesi olmayan akışlı ikili yükleme (`POST /api/v1/sensors/{id}/analyze-stream`).
-- **Desteklenen Endüstriyel & IIoT Protokoller (18 Protokol):** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `IEC 61850 MMS (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)`, `PROFINET (:34964)`, `IEC 60870-5-104 (:2404)`, `IIoT MQTT (:1883/8883)`, `EtherCAT (:34980)`, `HART-IP (:5094)`, `Omron FINS (:9600)`, `Mitsubishi MELSEC MC-3E (:5007)`, `GE SRTP (:18245)`, `Tridium Niagara Fox (:1911/4911)`, `Beckhoff TwinCAT ADS/AMS (:48898)` ve `CODESYS V3 (:11740)`.
+- **Desteklenen Endüstriyel, DCS & IIoT Protokoller (20 Protokol):** `Modbus TCP (:502)`, `Siemens S7comm (:102)`, `IEC 61850 MMS (:102)`, `EtherNet/IP CIP (:44818)`, `OPC UA (:4840)`, `BACnet/IP (:47808)`, `DNP3 (:20000)`, `PROFINET (:34964)`, `IEC 60870-5-104 (:2404)`, `IIoT MQTT (:1883/8883)`, `EtherCAT (:34980)`, `HART-IP (:5094)`, `Omron FINS (:9600)`, `Mitsubishi MELSEC MC-3E (:5007)`, `GE SRTP (:18245)`, `Tridium Niagara Fox (:1911/4911)`, `Beckhoff TwinCAT ADS/AMS (:48898)`, `CODESYS V3 (:11740)`, `Emerson DeltaV DCS (:18507)` ve `Yokogawa CENTUM VP Vnet/IP (:34378)`.
 - **Kritik OT Yazma/Durdurma Komutu Tespiti:** Modbus yazma FC'lerine ek olarak `S7comm (write_var, download_block, plc_stop)`, `EtherNet/IP CIP (write_tag, reset)`, `DNP3 (select, operate, direct_operate)`, `IEC-104 (ASDU 45..50)` ve `ADS (write, write_control)` kontrol komutlarının pasif tespiti.
 - **IEEE OUI Üretici Çözümleme:** MAC adresinden 35+ OT OEM üreticisi tespiti.
 - **Canlı Pasif Paket Akışı & Referans L7 Çözümleyici:** Gerçek oturum sayılarına dayalı `32px` yoğun **Live SPAN Log Table** ve referans L7 çerçeve şablonu inceleyicisi.

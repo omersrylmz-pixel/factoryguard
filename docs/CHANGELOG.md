@@ -83,6 +83,10 @@
   - **Multi-Site Filo Konsolu & Sunucu Taraflı Sayfalama:** `GET /api/v1/organizations/{id}/fleet-overview` uç noktası, `MultiSiteFleetCard.tsx` fabrika karşılaştırma tablosu ve `GET /api/v1/assets` üzerinde `1000` kayda kadar sunucu taraflı SQL sayfalama (`limit` + `offset` + `site_id`).
   - **Bloklamayan PCAP İş Kuyruğu, CLI Break-Glass & Kurumsal SSO:** `backend/app/modules/sensors/jobs.py` ile `POST /api/v1/sensors/{id}/analyze-async` (`202 Accepted`) ve `GET /api/v1/sensors/jobs/{job_id}`; hava boşluklu OT kurtarma için `python -m app.cli reset-password --clear-mfa`; LDAP/AD ve OIDC SSO yapılandırma uç noktası (`GET /api/v1/auth/sso-config`).
   - **Saha Sensör Cihazı Kurulumu, TLS 1.3 & Mühendis Kılavuzu:** Ubuntu Server 24.04 LTS üzerinde SPAN arayüzünü donanım/çekirdek seviyesinde `0-IP / -arp / promisc` moduna kilitleyen `deployment/appliance/install-sensor-appliance.sh`, üretim HTTPS ters vekili (`deployment/nginx/nginx-tls.conf`, `deployment/compose.tls.yaml`) ve `docs/FIELD_ENGINEER_GUIDE.md` (**71/71 PostgreSQL backend testi** + **45/45 sensör testi** başarılı).
+- Faz 13 (20 Protokollü Proses Kontrol / DCS L7 DPI & Multi-Site Filo CSV Dışa Aktarımı):
+  - `sensor/parsers/pcap_binary.py` ve `sensor/normalizer/normalize.py`: **Emerson DeltaV DCS (`UDP:18507`, `0xFACE`)** ve **Yokogawa CENTUM VP Vnet/IP (`UDP:34378`, `VNIP`)** pasif L7 DPI imza çözümleyicileri ve kontrol yazma (`deltav.control_write`, `vnetip.control_write`) tespiti eklendi (**47/47 sensör testi** başarılı).
+  - `backend/app/modules/discovery/classifier.py` ve `backend/tests/test_classifier.py`: `deltav` ve `vnetip` protokol sınıflandırması, `Emerson Process Management (DeltaV)` MAC OUI kayıtları ve port-ipucu güvenlik testi eklendi.
+  - `frontend/src/pages/SensorsPage.tsx` ve `MultiSiteFleetCard.tsx`: 20 protokollü canlı SPAN filtresi + DCS L7 çözümleyici profilleri ve çok tesisli fabrika filo konsolu CSV dışa aktarımı (`↓ Filo CSV`) eklendi (**8/8 Vitest testi** başarılı).
 
 
 
