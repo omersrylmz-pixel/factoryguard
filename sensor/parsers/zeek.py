@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
@@ -26,67 +27,75 @@ def _parse_tsv_value(value: str, unset: str, empty: str):
     return value
 
 
-def read_zeek_log(path: Path) -> Iterator[dict]:
-    """Bir Zeek log dosyasındaki kayıtları dict olarak döndürür.
-
-    Bozuk satırlar atlanır ve loglanır (pipeline durmaz).
-    """
-    path = Path(path)
+@dataclass
+class ZeekHeader:
+    separator: str = "\t"
+    unset: str = "-"
+    empty: str = "(empty)"
     fields: list[str] | None = None
     types: list[str] | None = None
-    sep, unset, empty = "\t", "-", "(empty)"
+
+
+def parse_zeek_line(line: str, header: ZeekHeader) -> dict | None:
+    line = line.rstrip("\r\n")
+    if not line:
+        return None
+    if line.startswith("#"):
+        if line.startswith("#separator "):
+            separator = line.split(" ", 1)[1].encode().decode("unicode_escape")
+            if separator:
+                header.separator = separator
+                header.fields = header.types = None
+            return None
+        key, sep, value = line.partition(header.separator)
+        if sep and key == "#unset_field":
+            header.unset = value
+        elif sep and key == "#empty_field":
+            header.empty = value
+        elif sep and key == "#fields":
+            header.fields = value.split(header.separator)
+        elif sep and key == "#types":
+            header.types = value.split(header.separator)
+        return None
+    if line.lstrip().startswith("{"):
+        record = json.loads(line)
+        return record if isinstance(record, dict) else None
+    if header.fields is None:
+        raise ValueError("başlıksız TSV satırı")
+    values = line.split(header.separator)
+    if len(values) != len(header.fields):
+        raise ValueError("TSV alan sayısı uyumsuz")
+    record = {}
+    for index, (key, value) in enumerate(zip(header.fields, values)):
+        value = _parse_tsv_value(value, header.unset, header.empty)
+        kind = header.types[index] if header.types and index < len(header.types) else ""
+        if value not in (None, ""):
+            try:
+                if kind in ("count", "port", "int"):
+                    value = int(value)
+                elif kind in ("time", "interval", "double"):
+                    value = float(value)
+                elif kind.startswith(("set[", "vector[")):
+                    value = value.split(",")
+            except ValueError:
+                pass
+        record[key] = value
+    return record
+
+
+def read_zeek_log(path: Path) -> Iterator[dict]:
+    """Return complete Zeek records and report malformed rows."""
+    path = Path(path)
+    header = ZeekHeader()
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for lineno, raw in enumerate(fh, 1):
-            line = raw.rstrip("\r\n")
-            if not line:
+            try:
+                record = parse_zeek_line(raw, header)
+            except ValueError as exc:
+                log.warning("%s:%d bozuk Zeek satırı atlandı: %s", path.name, lineno, exc)
                 continue
-            if line.startswith("#"):
-                if line.startswith("#separator"):
-                    sep = line.split(" ", 1)[1].encode().decode("unicode_escape")
-                elif line.startswith("#unset_field"):
-                    unset = line.split(sep, 1)[1]
-                elif line.startswith("#empty_field"):
-                    empty = line.split(sep, 1)[1]
-                elif line.startswith("#fields"):
-                    fields = line.split(sep)[1:]
-                elif line.startswith("#types"):
-                    types = line.split(sep)[1:]
-                continue
-            if line.lstrip().startswith("{"):
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    log.warning("%s:%d geçersiz JSON atlandı: %s", path.name, lineno, exc)
-                    continue
-                if isinstance(rec, dict):
-                    yield rec
-                continue
-            if fields is None:
-                log.warning("%s:%d başlıksız TSV satırı atlandı", path.name, lineno)
-                continue
-            parts = line.split(sep)
-            if len(parts) != len(fields):
-                log.warning("%s:%d alan sayısı uyumsuz, atlandı", path.name, lineno)
-                continue
-            rec = {}
-            for i, (k, v) in enumerate(zip(fields, parts)):
-                val = _parse_tsv_value(v, unset, empty)
-                t = types[i] if types and i < len(types) else ""
-                if val not in (None, ""):
-                    if t in ("count", "port", "int"):
-                        try:
-                            val = int(val)
-                        except ValueError:
-                            pass
-                    elif t in ("time", "interval", "double"):
-                        try:
-                            val = float(val)
-                        except ValueError:
-                            pass
-                    elif t.startswith(("set[", "vector[")):
-                        val = val.split(",")
-                rec[k] = val
-            yield rec
+            if record is not None:
+                yield record
 
 
 def discover_logs(log_dir: Path) -> dict[str, Path]:

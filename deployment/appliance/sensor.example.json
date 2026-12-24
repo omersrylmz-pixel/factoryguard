@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "profile": "archive",
+  "sensor_id": "REPLACE_WITH_SERVER_UUID",
+  "api_url": "https://factoryguard.example.invalid",
+  "checkpoint": "/var/lib/factoryguard-sensor/checkpoints.sqlite3",
+  "logs": null,
+  "spool": "/var/spool/factoryguard/pcap",
+  "ca_file": null,
+  "interval_seconds": 15,
+  "limits": {}
+}

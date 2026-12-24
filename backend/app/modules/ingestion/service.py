@@ -17,24 +17,35 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Asset, AssetCommunication, AssetIdentifier, AssetObservation, DiscoveryRun, Sensor
-from app.modules.discovery.classifier import infer_from_evidence
+from app.models import (
+    Asset, AssetCommunication, AssetIdentifier, AssetObservation, CommunicationContribution,
+    DiscoveryRun, IngestReceipt, Sensor, Site,
+)
+from app.modules.assets.intelligence import apply_hostname_hint, field_evidence
+from app.modules.ingestion.source_policy import Admission, OPERATIONAL, admit
 from app.modules.ingestion.schemas import (
+    BatchIngestStats,
     CommunicationIn,
     CommunicationIngestStats,
     ObservationIn,
     ObservationIngestStats,
 )
 from app.modules.risk_engine.service import evaluate_organization_risks
+from app.modules.ingestion.provenance import managed_flow_key
+from app.modules.sensors import telemetry
+from app.modules.sensors.telemetry import CaptureSource, record_ingestion
+from app.core.deps import require_sensor_credential
 
 _CONF_RANK = {"none": 0, "port_hint": 1, "observed": 2}
 
 
 def _utc(dt: datetime) -> datetime:
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _is_unicast_device_ip(ip_str: str) -> bool:
@@ -75,46 +86,68 @@ def _observation_dedup_hash(obs: ObservationIn) -> str:
         "hostname": obs.device.hostname,
         "evidence": obs.evidence,
     }
-    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(raw.encode()).hexdigest()
+    return _digest(canonical)
 
 
-def _upsert_identifier(
-    db: Session,
-    asset_id: uuid.UUID,
-    id_type: str,
-    id_value: str | None,
-    first_seen: datetime,
-    last_seen: datetime,
-    confidence: float,
-) -> None:
-    if not id_value:
-        return
-    ident = db.scalar(
-        select(AssetIdentifier).where(
-            AssetIdentifier.asset_id == asset_id,
-            AssetIdentifier.identifier_type == id_type,
-            AssetIdentifier.identifier_value == id_value,
-        )
-    )
-    if ident is None:
-        db.add(
-            AssetIdentifier(
-                asset_id=asset_id,
-                identifier_type=id_type,
-                identifier_value=id_value,
-                first_seen_at=first_seen,
-                last_seen_at=last_seen,
-                confidence=confidence,
-            )
-        )
-    else:
-        if first_seen < ident.first_seen_at:
-            ident.first_seen_at = first_seen
-        if last_seen > ident.last_seen_at:
-            ident.last_seen_at = last_seen
-        if confidence > ident.confidence:
-            ident.confidence = confidence
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _store_identifiers(db: Session, rows: list[dict]) -> None:
+    pending = {}
+    for row in rows:
+        key = (row["asset_id"], row["identifier_type"], row["identifier_value"])
+        if key in pending:
+            existing = pending[key]
+            existing["first_seen_at"] = min(existing["first_seen_at"], row["first_seen_at"])
+            existing["last_seen_at"] = max(existing["last_seen_at"], row["last_seen_at"])
+            existing["confidence"] = max(existing["confidence"], row["confidence"])
+        else:
+            pending[key] = row
+    if pending:
+        stmt = insert(AssetIdentifier).values(list(pending.values()))
+        db.execute(stmt.on_conflict_do_update(
+            index_elements=["asset_id", "identifier_type", "identifier_value"],
+            set_={
+                "first_seen_at": func.least(AssetIdentifier.first_seen_at, stmt.excluded.first_seen_at),
+                "last_seen_at": func.greatest(AssetIdentifier.last_seen_at, stmt.excluded.last_seen_at),
+                "confidence": func.greatest(AssetIdentifier.confidence, stmt.excluded.confidence),
+            },
+        ))
+
+
+def _identifier(asset: Asset, kind: str, value: str, first: datetime, last: datetime, confidence: float) -> dict:
+    return {
+        "id": uuid.uuid4(), "asset_id": asset.id, "identifier_type": kind, "identifier_value": value,
+        "first_seen_at": first, "last_seen_at": last, "confidence": confidence,
+    }
+
+
+def _upsert_identifier(db: Session, asset_id: uuid.UUID, id_type: str, id_value: str | None,
+                       first_seen: datetime, last_seen: datetime, confidence: float) -> None:
+    if id_value:
+        _store_identifiers(db, [{
+            "id": uuid.uuid4(), "asset_id": asset_id, "identifier_type": id_type, "identifier_value": id_value,
+            "first_seen_at": first_seen, "last_seen_at": last_seen, "confidence": confidence,
+        }])
+
+
+def _promote_asset(asset: Asset, first: datetime, last: datetime) -> None:
+    was_demo = asset.evidence_origin == "demo"
+    evidence = field_evidence(asset)
+    asset.evidence_origin = "operational"
+    asset.first_seen_at = first
+    asset.last_seen_at = last
+    if was_demo and not asset.is_verified:
+        type_evidence = evidence.get("device_type", {})
+        if type_evidence.get("status") != "verified" and type_evidence.get("source") not in ("manual", "csv"):
+            asset.asset_type = "unknown_device"
+            asset.device_type = None
+            evidence.pop("device_type", None)
+            asset.confidence = 0.3
+        asset.mac_address = None
+        asset.hostname = None
+    asset.field_evidence = evidence
 
 
 def _resolve_or_create_asset(
@@ -128,17 +161,19 @@ def _resolve_or_create_asset(
     confidence: float,
     source_logs: list[str],
     batch_seen_ips_by_mac: dict[str, set[str]],
+    source: CaptureSource,
+    assets_by_ip: dict[str, Asset],
 ) -> tuple[Asset, bool]:
     """Fabrika içinde mevcut varlığı bulur veya yeni oluşturur. (asset, created) döndürür."""
     # 1. Aynı IP ile kayıtlı aktif varlık var mı?
-    by_ip = db.scalar(
-        select(Asset).where(
-            Asset.organization_id == sensor.organization_id,
-            Asset.site_id == sensor.site_id,
-            Asset.ip_address == ip,
-        )
-    )
+    by_ip = assets_by_ip.get(ip)
     if by_ip is not None:
+        if source == "historical" or (source == "unknown" and by_ip.evidence_origin != "unknown"):
+            return by_ip, False
+        if source == "demo" and by_ip.evidence_origin != "demo":
+            return by_ip, False
+        if source == "sensor" and by_ip.evidence_origin in ("demo", "unknown"):
+            _promote_asset(by_ip, first_seen, last_seen)
         if first_seen < by_ip.first_seen_at:
             by_ip.first_seen_at = first_seen
         if last_seen >= by_ip.last_seen_at:
@@ -159,7 +194,7 @@ def _resolve_or_create_asset(
     # 2. IP değişmiş olabilir mi?
     # Koşul: MAC var VE (DHCP kanıtı var VEYA bu MAC aynı batch'te birden fazla IP'de görülmedi
     # ve veritabanında bu sitede tam olarak 1 varlığa ait).
-    if mac:
+    if mac and source in ("sensor", "demo", "unknown"):
         shared_in_batch = len(batch_seen_ips_by_mac.get(mac, set())) > 1
         is_dhcp = "dhcp.log" in source_logs
         if is_dhcp or not shared_in_batch:
@@ -168,12 +203,16 @@ def _resolve_or_create_asset(
                     Asset.organization_id == sensor.organization_id,
                     Asset.site_id == sensor.site_id,
                     Asset.mac_address == mac,
-                )
+                    Asset.evidence_origin == "unknown" if source == "unknown" else
+                    Asset.evidence_origin == "demo" if source == "demo" else Asset.evidence_origin != "demo",
+                ).with_for_update()
             ).all()
             if len(mac_matches) == 1:
                 asset = mac_matches[0]
                 if last_seen >= asset.last_seen_at:
+                    assets_by_ip.pop(asset.ip_address, None)
                     asset.ip_address = ip
+                    assets_by_ip[ip] = asset
                     asset.last_seen_at = last_seen
                     if hostname:
                         asset.hostname = hostname
@@ -191,6 +230,8 @@ def _resolve_or_create_asset(
         mac_address=mac,
         hostname=hostname,
         asset_type="unknown_device",
+        id=uuid.uuid4(),
+        evidence_origin="demo" if source == "demo" else "operational" if source == "sensor" else "unknown",
         vendor=None,
         model=None,
         confidence=confidence,
@@ -198,242 +239,398 @@ def _resolve_or_create_asset(
         last_seen_at=last_seen,
     )
     db.add(asset)
-    db.flush()
+    assets_by_ip[ip] = asset
     return asset, True
 
 
-def ingest_observations(
-    db: Session,
-    sensor: Sensor,
-    items: list[ObservationIn],
-) -> ObservationIngestStats:
-    now = datetime.now(UTC)
-    run = DiscoveryRun(sensor_id=sensor.id, started_at=now, status="running", devices_seen=0)
-    db.add(run)
-    db.flush()
+def _site_assets(db: Session, sensor: Sensor, ips: set[str]) -> dict[str, Asset]:
+    if not ips:
+        return {}
+    return {asset.ip_address: asset for asset in db.scalars(select(Asset).where(
+        Asset.organization_id == sensor.organization_id, Asset.site_id == sensor.site_id, Asset.ip_address.in_(ips),
+    ).order_by(Asset.id).with_for_update())}
 
-    # Aynı batch içinde aynı MAC'i paylaşan birden fazla IP var mı? (Gateway tespiti — D-009)
+
+def _write_observations(
+    db: Session, sensor: Sensor, items: list[ObservationIn], source: CaptureSource, now: datetime,
+    capture_id: str | None, stored_source: CaptureSource, integrity: dict,
+) -> tuple[ObservationIngestStats, datetime | None]:
+    hashes = []
+    for obs in items:
+        legacy = _observation_dedup_hash(obs)
+        observation_key = obs.event_id or [legacy, _utc(obs.first_seen_at).isoformat() if obs.first_seen_at else None]
+        digest = _digest([stored_source, obs.source, capture_id, observation_key, obs.device.ip])
+        hashes.append((digest, None if obs.event_id or capture_id else legacy))
+    existing = {
+        (row.dedup_hash, row.provenance)
+        for row in db.execute(select(AssetObservation.dedup_hash, AssetObservation.provenance).where(
+            AssetObservation.sensor_id == sensor.id,
+            AssetObservation.organization_id == sensor.organization_id,
+            AssetObservation.dedup_hash.in_({key for keys in hashes for key in keys if key}),
+        ))
+    }
+    assets_by_ip = _site_assets(db, sensor, {obs.device.ip for obs in items})
     batch_ips_by_mac: dict[str, set[str]] = {}
     for obs in items:
         if obs.device.mac:
             batch_ips_by_mac.setdefault(obs.device.mac, set()).add(obs.device.ip)
 
-    stored = 0
-    skipped = 0
-    created_count = 0
-    updated_assets: set[uuid.UUID] = set()
-    seen_assets: set[uuid.UUID] = set()
-
-    for obs in items:
-        if not _is_unicast_device_ip(obs.device.ip):
-            skipped += 1
+    stored = created_count = 0
+    updated_assets = set()
+    seen_assets = set()
+    identifiers = []
+    latest_observation = None
+    for obs, (digest, legacy) in zip(items, hashes, strict=True):
+        if not _is_unicast_device_ip(obs.device.ip) or (digest, stored_source) in existing or (legacy, stored_source) in existing:
             continue
+        existing.add((digest, stored_source))
         observed_at = _utc(obs.observed_at)
-        first_seen = _utc(obs.first_seen_at) if obs.first_seen_at else observed_at
-        if first_seen > observed_at:
-            first_seen = observed_at
-        conf = _compute_observation_confidence(obs)
-        dedup = _observation_dedup_hash(obs)
-
-        existing_obs = db.scalar(
-            select(AssetObservation.id).where(
-                AssetObservation.sensor_id == sensor.id,
-                AssetObservation.dedup_hash == dedup,
-            )
-        )
-        if existing_obs is not None:
-            skipped += 1
-            continue
-
-        source_logs = obs.evidence.get("source_logs") if isinstance(obs.evidence.get("source_logs"), list) else []
-        obs_protos = (
-            obs.evidence.get("observed_protocols")
-            if isinstance(obs.evidence.get("observed_protocols"), list)
-            else []
-        )
+        if observed_at <= now and (latest_observation is None or observed_at > latest_observation):
+            latest_observation = observed_at
+        first_seen = min(_utc(obs.first_seen_at), observed_at) if obs.first_seen_at else observed_at
+        confidence = _compute_observation_confidence(obs)
+        logs = obs.evidence.get("source_logs")
+        identity_allowed = source != "unknown" or integrity["decision"] == "unknown_source"
         asset, created = _resolve_or_create_asset(
-            db,
-            sensor,
-            ip=obs.device.ip,
-            mac=obs.device.mac,
-            hostname=obs.device.hostname,
-            first_seen=first_seen,
-            last_seen=observed_at,
-            confidence=conf,
-            source_logs=source_logs,
-            batch_seen_ips_by_mac=batch_ips_by_mac,
+            db, sensor, ip=obs.device.ip, mac=obs.device.mac if identity_allowed else None,
+            hostname=obs.device.hostname if identity_allowed else None, first_seen=first_seen,
+            last_seen=observed_at, confidence=confidence, source_logs=logs if isinstance(logs, list) else [],
+            batch_seen_ips_by_mac=batch_ips_by_mac, source=source, assets_by_ip=assets_by_ip,
         )
-        if not asset.is_verified:
-            hint = infer_from_evidence(
-                current_type=asset.asset_type,
-                is_verified=asset.is_verified,
-                vendor=asset.vendor,
-                hostname=asset.hostname,
-                observed_protocols=obs_protos,
-                base_confidence=asset.confidence,
-                mac_address=asset.mac_address,
-            )
-            asset.asset_type = hint.inferred_type
-            asset.confidence = max(asset.confidence, hint.confidence)
-        if created:
-            created_count += 1
-        else:
-            updated_assets.add(asset.id)
+        update_identity = identity_allowed and (created or (source == "unknown" and asset.evidence_origin == "unknown")
+                                                or source in ("sensor", "demo")
+                                                and (asset.evidence_origin == "demo") == (source == "demo"))
+        if update_identity:
+            apply_hostname_hint(asset, obs.device.hostname, source, observed_at, digest)
+            for kind, value in (("ip", obs.device.ip), ("mac", obs.device.mac), ("hostname", obs.device.hostname)):
+                if value:
+                    identifiers.append(_identifier(asset, kind, value, first_seen, observed_at, confidence))
+            if not created:
+                updated_assets.add(asset.id)
+        created_count += int(created)
         seen_assets.add(asset.id)
-
-        _upsert_identifier(db, asset.id, "ip", obs.device.ip, first_seen, observed_at, conf)
-        _upsert_identifier(db, asset.id, "mac", obs.device.mac, first_seen, observed_at, conf)
-        _upsert_identifier(db, asset.id, "hostname", obs.device.hostname, first_seen, observed_at, conf)
-
-        db.add(
-            AssetObservation(
-                organization_id=sensor.organization_id,
-                asset_id=asset.id,
-                sensor_id=sensor.id,
-                source=obs.source,
-                evidence=obs.evidence,
-                confidence=conf,
-                observed_at=observed_at,
-                dedup_hash=dedup,
-            )
-        )
-        db.flush()
+        evidence = dict(obs.evidence)
+        if source in ("historical", "unknown"):
+            evidence.setdefault("observed_identity", obs.device.model_dump(mode="json", exclude_none=True))
+        db.add(AssetObservation(
+            organization_id=sensor.organization_id, asset_id=asset.id, sensor_id=sensor.id, source=obs.source,
+            provenance=stored_source, evidence=evidence, confidence=confidence, observed_at=observed_at,
+            dedup_hash=digest, source_integrity={
+                **integrity, "original_event_at": obs.observed_at.isoformat(),
+                "original_first_seen_at": obs.first_seen_at.isoformat() if obs.first_seen_at else None,
+            },
+        ))
         stored += 1
 
-    run.ended_at = datetime.now(UTC)
-    run.status = "completed"
-    run.devices_seen = len(seen_assets)
-    sensor.last_seen_at = run.ended_at
-    sensor.status = "active"
-    db.commit()
-    evaluate_organization_risks(db, sensor.organization_id, site_id=sensor.site_id)
-
+    run = None
+    if stored:
+        run = DiscoveryRun(id=uuid.uuid4(), sensor_id=sensor.id, started_at=now, ended_at=telemetry.utc_now(),
+                           status="completed", devices_seen=len(seen_assets))
+        db.add(run)
+        db.flush()
+        _store_identifiers(db, identifiers)
     return ObservationIngestStats(
-        discovery_run_id=run.id,
-        received=len(items),
-        observations_stored=stored,
-        duplicates_skipped=skipped,
-        assets_created=created_count,
-        assets_updated=len(updated_assets),
-    )
+        discovery_run_id=run.id if run else None, received=len(items), observations_stored=stored,
+        duplicates_skipped=len(items) - stored, assets_created=created_count, assets_updated=len(updated_assets),
+    ), latest_observation
 
 
 def _get_or_create_endpoint_asset(
-    db: Session,
-    sensor: Sensor,
-    ip: str,
-    first_seen: datetime,
-    last_seen: datetime,
+    db: Session, sensor: Sensor, ip: str, first: datetime, last: datetime, source: CaptureSource,
+    assets: dict[str, Asset], identifiers: list[dict],
 ) -> Asset:
-    asset = db.scalar(
-        select(Asset).where(
-            Asset.organization_id == sensor.organization_id,
-            Asset.site_id == sensor.site_id,
-            Asset.ip_address == ip,
-        )
-    )
+    asset = assets.get(ip)
     if asset is None:
         asset = Asset(
-            organization_id=sensor.organization_id,
-            site_id=sensor.site_id,
-            ip_address=ip,
-            asset_type="unknown_device",
-            confidence=0.3,
-            first_seen_at=first_seen,
-            last_seen_at=last_seen,
+            id=uuid.uuid4(), organization_id=sensor.organization_id, site_id=sensor.site_id, ip_address=ip,
+            asset_type="unknown_device", confidence=0.3, first_seen_at=first, last_seen_at=last,
+            evidence_origin="demo" if source == "demo" else "operational" if source == "sensor" else "unknown",
         )
         db.add(asset)
-        db.flush()
-        _upsert_identifier(db, asset.id, "ip", ip, first_seen, last_seen, 0.3)
+        assets[ip] = asset
+        identifiers.append(_identifier(asset, "ip", ip, first, last, 0.3))
+    elif source in ("historical", "unknown"):
+        return asset
+    elif source == "sensor" and asset.evidence_origin in ("demo", "unknown"):
+        _promote_asset(asset, first, last)
+        identifiers.append(_identifier(asset, "ip", ip, first, last, 0.3))
+    elif source != "demo" or asset.evidence_origin == "demo":
+        asset.first_seen_at = min(asset.first_seen_at, first)
+        asset.last_seen_at = max(asset.last_seen_at, last)
     return asset
 
 
-def ingest_communications(
-    db: Session,
-    sensor: Sensor,
-    items: list[CommunicationIn],
-) -> CommunicationIngestStats:
-    created = 0
-    updated = 0
-    skipped = 0
-
+def _write_communications(
+    db: Session, sensor: Sensor, items: list[CommunicationIn], source: CaptureSource,
+    capture_id: str | None, now: datetime, stored_source: CaptureSource, integrity: dict,
+) -> tuple[CommunicationIngestStats, datetime | None]:
+    rows = []
     for item in items:
         if not _is_unicast_device_ip(item.source_ip) or not _is_unicast_device_ip(item.destination_ip):
-            skipped += 1
             continue
-        last_seen = _utc(item.last_seen_at)
-        first_seen = _utc(item.first_seen_at) if item.first_seen_at else last_seen
-        if first_seen > last_seen:
-            first_seen = last_seen
-
-        src_asset = _get_or_create_endpoint_asset(db, sensor, item.source_ip, first_seen, last_seen)
-        dst_asset = _get_or_create_endpoint_asset(db, sensor, item.destination_ip, first_seen, last_seen)
-        for ep in (src_asset, dst_asset):
-            if first_seen < ep.first_seen_at:
-                ep.first_seen_at = first_seen
-            if last_seen > ep.last_seen_at:
-                ep.last_seen_at = last_seen
-
-        raw_proto = (item.protocol or item.transport or "unknown").lower()
-        conf = item.protocol_confidence or ("port_hint" if raw_proto.endswith("?") else "none")
-        if conf == "observed" and raw_proto.endswith("?"):
-            raw_proto = raw_proto.rstrip("?")
-
-        existing = db.scalar(
-            select(AssetCommunication).where(
-                AssetCommunication.organization_id == sensor.organization_id,
-                AssetCommunication.site_id == sensor.site_id,
-                AssetCommunication.source_asset_id == src_asset.id,
-                AssetCommunication.target_asset_id == dst_asset.id,
-                AssetCommunication.protocol == raw_proto,
-                AssetCommunication.target_port.is_(item.destination_port)
-                if item.destination_port is None
-                else AssetCommunication.target_port == item.destination_port,
-            )
-        )
-        if existing is None:
-            db.add(
-                AssetCommunication(
-                    organization_id=sensor.organization_id,
-                    site_id=sensor.site_id,
-                    sensor_id=sensor.id,
-                    source_asset_id=src_asset.id,
-                    target_asset_id=dst_asset.id,
-                    protocol=raw_proto,
-                    protocol_confidence=conf,
-                    source_port=item.source_port,
-                    target_port=item.destination_port,
-                    connection_count=item.connection_count,
-                    first_seen_at=first_seen,
-                    last_seen_at=last_seen,
-                )
-            )
-            db.flush()
-            created += 1
+        last = _utc(item.last_seen_at)
+        first = min(_utc(item.first_seen_at), last) if item.first_seen_at else last
+        transport = item.transport.lower() if item.transport else ""
+        # Legacy anonymous inputs preserve their evidence format in the identity. Explicit IDs survive enrichment.
+        identity = [item.source_ip, item.destination_ip, transport, item.destination_port]
+        if item.event_id:
+            event_key = _digest([item.source, identity, capture_id, item.event_id])
+        elif capture_id:
+            event_key = _digest([item.source, identity, capture_id])
         else:
-            existing.sensor_id = sensor.id
-            upgraded_conf = _CONF_RANK.get(conf, 0) > _CONF_RANK.get(existing.protocol_confidence, 0)
-            if upgraded_conf:
-                existing.protocol_confidence = conf
-            # Aynı zaman aralığı ve aynı sayı tekrar gönderildiyse mükerrer sayma (idempotency).
-            if existing.last_seen_at == last_seen and existing.first_seen_at == first_seen and not upgraded_conf:
-                skipped += 1
-                continue
-            if first_seen < existing.first_seen_at:
-                existing.first_seen_at = first_seen
-            if last_seen > existing.last_seen_at:
-                existing.last_seen_at = last_seen
-                existing.connection_count += item.connection_count
-            updated += 1
+            event_key = _digest([item.source, identity, item.source_port, first.isoformat(), last.isoformat(), item.connection_count])
+        rows.append((item, event_key, first, last, transport))
 
-    sensor.last_seen_at = datetime.now(UTC)
-    sensor.status = "active"
-    db.commit()
-    evaluate_organization_risks(db, sensor.organization_id, site_id=sensor.site_id)
+    contributions = {
+        row.event_key: row for row in db.scalars(select(CommunicationContribution).where(
+            CommunicationContribution.organization_id == sensor.organization_id,
+            CommunicationContribution.sensor_id == sensor.id,
+            CommunicationContribution.provenance == stored_source,
+            CommunicationContribution.event_key.in_({row[1] for row in rows}),
+        ))
+    } if rows else {}
+    candidate_rows = []
+    evidence = {key: (_CONF_RANK[row.protocol_confidence], row.first_seen_at, row.last_seen_at)
+                for key, row in contributions.items()}
+    for item, key, first, last, transport in rows:
+        existing = contributions.get(key)
+        if existing is not None and stored_source == "sensor" and (
+            (existing.source_integrity or {}).get("decision") != OPERATIONAL or source != "sensor"
+        ):
+            continue
+        confidence = max(_CONF_RANK[item.protocol_confidence], int(bool(item.protocol and item.protocol.endswith("?"))))
+        prior = evidence.get(key)
+        if prior and confidence <= prior[0] and first >= prior[1] and last <= prior[2]:
+            continue
+        evidence[key] = (max(confidence, prior[0]), min(first, prior[1]), max(last, prior[2])) if prior else (confidence, first, last)
+        candidate_rows.append((item, key, first, last, transport))
+    assets = _site_assets(db, sensor, {ip for item, *_ in candidate_rows for ip in (item.source_ip, item.destination_ip)})
+    candidates = []
+    identifiers = []
+    for item, key, first, last, transport in candidate_rows:
+        existing = contributions.get(key)
+        if existing is not None:
+            candidates.append((item, key, first, last, transport, None, None, None))
+            continue
+        src = _get_or_create_endpoint_asset(db, sensor, item.source_ip, first, last, source, assets, identifiers)
+        dst = _get_or_create_endpoint_asset(db, sensor, item.destination_ip, first, last, source, assets, identifiers)
+        flow_key = managed_flow_key(src.id, dst.id, transport, item.destination_port, source == "demo")
+        candidates.append((item, key, first, last, transport, src.id, dst.id, flow_key))
+    flow_keys = {row[-1] for row in candidates if row[-1]}
+    flows = {
+        row.flow_key: row for row in db.scalars(select(AssetCommunication).where(
+            AssetCommunication.organization_id == sensor.organization_id, AssetCommunication.site_id == sensor.site_id,
+            AssetCommunication.flow_key.in_(flow_keys),
+        ))
+    } if flow_keys else {}
+    touched = {}
+    created = updated = 0
+    latest_observation = None
+    new_contributions = []
+    for item, key, first, last, transport, src_id, dst_id, flow_key in candidates:
+        protocol = (item.protocol or transport or "unknown").lower().rstrip("?")
+        confidence = ("port_hint" if item.protocol and item.protocol.endswith("?") and item.protocol_confidence == "none"
+                      else item.protocol_confidence)
+        contribution = contributions.get(key)
+        if contribution is None:
+            flow = flows.get(flow_key)
+            if flow is None:
+                flow = AssetCommunication(
+                    id=uuid.uuid4(), organization_id=sensor.organization_id, site_id=sensor.site_id,
+                    source_asset_id=src_id, target_asset_id=dst_id, sensor_id=sensor.id,
+                    flow_key=flow_key, protocol=protocol, protocol_confidence=confidence,
+                    provenance=source, source_port=item.source_port, target_port=item.destination_port,
+                    first_seen_at=first, last_seen_at=last, connection_count=item.connection_count,
+                )
+                db.add(flow)
+                flows[flow_key] = flow
+                touched[flow.id] = flow
+                created += 1
+            else:
+                updated += 1
+            contribution = CommunicationContribution(
+                id=uuid.uuid4(), communication_id=flow.id, organization_id=sensor.organization_id,
+                sensor_id=sensor.id, provenance=stored_source, capture_id=capture_id, event_key=key, input_format=item.source,
+                source_integrity={
+                    **integrity, "original_event_at": item.last_seen_at.isoformat(),
+                    "original_first_seen_at": item.first_seen_at.isoformat() if item.first_seen_at else None,
+                },
+                protocol=protocol, protocol_confidence=confidence, connection_count=item.connection_count,
+                first_seen_at=first, last_seen_at=last,
+            )
+            new_contributions.append(contribution)
+            contributions[key] = contribution
+        else:
+            # A reclassification changes evidence only. It does not add another session.
+            if _CONF_RANK[confidence] > _CONF_RANK[contribution.protocol_confidence]:
+                contribution.protocol_confidence = confidence
+                contribution.protocol = protocol
+            contribution.first_seen_at = min(first, contribution.first_seen_at)
+            contribution.last_seen_at = max(last, contribution.last_seen_at)
+            updated += 1
+        touched.setdefault(contribution.communication_id, None)
+        if last <= now and (latest_observation is None or last > latest_observation):
+            latest_observation = last
+
+    if touched:
+        db.flush()
+        _store_identifiers(db, identifiers)
+        db.add_all(new_contributions)
+        db.flush()
+        _update_flow_summaries(db, sensor.organization_id, touched)
 
     return CommunicationIngestStats(
-        received=len(items),
-        communications_created=created,
-        communications_updated=updated,
-        duplicates_skipped=skipped,
-    )
+        received=len(items), communications_created=created, communications_updated=updated,
+        duplicates_skipped=len(items) - created - updated,
+    ), latest_observation
+
+
+def _update_flow_summaries(db: Session, org_id: uuid.UUID, touched: dict) -> None:
+    flows = db.scalars(select(AssetCommunication).where(
+        AssetCommunication.organization_id == org_id, AssetCommunication.id.in_(touched),
+    )).all()
+    c = CommunicationContribution
+    rows = db.execute(select(
+        c.communication_id, c.protocol, c.protocol_confidence, c.provenance, c.sensor_id,
+        func.sum(c.connection_count), func.min(c.first_seen_at), func.max(c.last_seen_at),
+    ).where(c.organization_id == org_id, c.communication_id.in_(touched))
+     .group_by(c.communication_id, c.protocol, c.protocol_confidence, c.provenance, c.sensor_id))
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.communication_id, []).append(row)
+    for flow in flows:
+        parts = grouped[flow.id]
+        flow.connection_count = sum(part[5] for part in parts)
+        flow.first_seen_at = min(part[6] for part in parts)
+        flow.last_seen_at = max(part[7] for part in parts)
+        sources = {part.provenance for part in parts}
+        flow.provenance = next(iter(sources)) if len(sources) == 1 else "mixed"
+        sensors = {part.sensor_id for part in parts}
+        flow.sensor_id = next(iter(sensors)) if len(sensors) == 1 else None
+        confidence = max((part.protocol_confidence for part in parts), key=_CONF_RANK.__getitem__)
+        protocols = {part.protocol for part in parts if part.protocol_confidence == confidence}
+        flow.protocol = next(iter(protocols)) if len(protocols) == 1 else "unknown"
+        flow.protocol_confidence = confidence if len(protocols) == 1 else "none"
+
+
+def ingest_bundle(
+    db: Session, sensor: Sensor, observations: list[ObservationIn], communications: list[CommunicationIn], *,
+    source: CaptureSource = "unknown", authenticated_sensor: bool = False, batch_id: str | None = None,
+    capture_id: str | None = None, kind: str = "bundle", input_method: str | None = None,
+    sensor_processed_at: datetime | None = None, received_at: datetime | None = None,
+) -> BatchIngestStats:
+    received_at = received_at or telemetry.utc_now()
+    organization_id, site_id, sensor_id = sensor.organization_id, sensor.site_id, sensor.id
+    fingerprint = sensor.credential_fingerprint
+    # A site can be shared by several sensors. Serialize writes and read the current profile under lock.
+    db.execute(select(Site.id).where(Site.id == site_id, Site.organization_id == organization_id).with_for_update()).scalar_one()
+    sensor = db.scalars(select(Sensor).where(Sensor.id == sensor_id, Sensor.organization_id == organization_id)
+                        .with_for_update().execution_options(populate_existing=True)).one()
+    if authenticated_sensor:
+        require_sensor_credential(sensor, fingerprint)
+    elif sensor.status == "revoked":
+        raise HTTPException(status_code=400, detail="İptal edilmiş sensör üzerinden analiz yapılamaz")
+    body = [source, capture_id, [o.model_dump(mode="json") for o in observations],
+            [c.model_dump(mode="json") for c in communications]]
+    if input_method is not None or sensor_processed_at is not None:
+        body.extend([input_method, sensor_processed_at.isoformat() if sensor_processed_at else None])
+    body_hash = _digest(body)
+    key = batch_id or body_hash
+    receipt = db.scalar(select(IngestReceipt).where(
+        IngestReceipt.organization_id == organization_id, IngestReceipt.sensor_id == sensor_id,
+        IngestReceipt.kind == kind, IngestReceipt.batch_id == key,
+    ))
+    if receipt is not None:
+        if receipt.body_hash != body_hash:
+            raise HTTPException(status_code=409, detail="Batch identifier already used for a different payload")
+        result = BatchIngestStats.model_validate(receipt.result)
+        if result.observations:
+            result.observations = ObservationIngestStats(
+                discovery_run_id=result.observations.discovery_run_id, received=len(observations),
+                observations_stored=0, duplicates_skipped=len(observations), assets_created=0, assets_updated=0,
+            )
+        if result.communications:
+            result.communications = CommunicationIngestStats(
+                received=len(communications), communications_created=0, communications_updated=0,
+                duplicates_skipped=len(communications),
+            )
+        result.replayed = True
+        db.commit()
+        return result
+
+    # Classify each item before writes and preserve original timestamps in the archive.
+    grouped: dict[Admission, tuple[list[ObservationIn], list[CommunicationIn]]] = {}
+    for items, index in ((observations, 0), (communications, 1)):
+        for item in items:
+            event_time = item.observed_at if isinstance(item, ObservationIn) else item.last_seen_at
+            if item.first_seen_at is not None and (
+                _utc(item.first_seen_at) > _utc(event_time) or item.first_seen_at.tzinfo is None
+            ):
+                event_time = max(_utc(item.first_seen_at), _utc(event_time)).replace(tzinfo=None)
+            admission = admit(profile=sensor.source_profile, authenticated=authenticated_sensor, declared=source,
+                              method=input_method, kind=kind, batch_id=batch_id, capture_id=capture_id,
+                              input_format=item.source, observed_at=event_time, received_at=received_at)
+            grouped.setdefault(admission, ([], []))[index].append(item)
+
+    receipt_integrity = {
+        "declared_source": source, "source_profile": sensor.source_profile, "received_at": received_at.isoformat(),
+        "input_method": input_method or ("legacy_client" if authenticated_sensor else "demo_fixture" if source == "demo" else "user_file"),
+        "sensor_processed_at": sensor_processed_at.isoformat() if sensor_processed_at else None,
+    }
+    stats = []
+    all_obs = []
+    all_comm = []
+    latest = {}
+    written_sources = set()
+    for admission, (obs_items, comm_items) in grouped.items():
+        effective, stored = admission.provenance, admission.stored_provenance
+        integrity = {**receipt_integrity, "decision": admission.decision, "time_quality": admission.time_quality,
+                     "persisted_at": telemetry.utc_now().isoformat()}
+        obs, obs_time = _write_observations(db, sensor, obs_items, effective, received_at, capture_id, stored, integrity) if obs_items else (None, None)
+        comm, comm_time = _write_communications(db, sensor, comm_items, effective, capture_id, received_at, stored, integrity) if comm_items else (None, None)
+        if obs:
+            all_obs.append(obs)
+        if comm:
+            all_comm.append(comm)
+        written = (obs.observations_stored if obs else 0) + (comm.communications_created + comm.communications_updated if comm else 0)
+        stats.append({"scope": effective, "decision": admission.decision, "time_quality": admission.time_quality,
+                      "received": len(obs_items) + len(comm_items), "stored": written})
+        if written:
+            written_sources.add(effective)
+        for at in (obs_time, comm_time):
+            if at is not None:
+                latest[effective] = max(latest.get(effective, at), at)
+
+    def totals(rows, keys):
+        return {key: sum(getattr(row, key) for row in rows) for key in keys}
+
+    obs = ObservationIngestStats(
+        discovery_run_id=next((row.discovery_run_id for row in all_obs if row.discovery_run_id), None),
+        **totals(all_obs, ("received", "observations_stored", "duplicates_skipped", "assets_created", "assets_updated")),
+    ) if all_obs else None
+    comm = CommunicationIngestStats(
+        **totals(all_comm, ("received", "communications_created", "communications_updated", "duplicates_skipped")),
+    ) if all_comm else None
+    receipt_integrity["groups"] = stats
+    if written_sources:
+        accepted_source = next(iter(written_sources)) if len(written_sources) == 1 else "unknown"
+        record_ingestion(db, sensor, latest, accepted_source, integrity=receipt_integrity,
+                         authenticated_sensor=authenticated_sensor)
+        evaluate_organization_risks(db, organization_id, site_id=site_id, commit=False)
+    result = BatchIngestStats(observations=obs, communications=comm)
+    db.add(IngestReceipt(sensor_id=sensor_id, organization_id=organization_id, kind=kind, batch_id=key,
+                         body_hash=body_hash, result=result.model_dump(mode="json"), source_integrity=receipt_integrity))
+    db.commit()
+    return result
+
+
+def ingest_observations(db: Session, sensor: Sensor, items: list[ObservationIn], **kwargs) -> ObservationIngestStats:
+    result = ingest_bundle(db, sensor, items, [], kind="observations", **kwargs)
+    assert result.observations is not None
+    return result.observations
+
+
+def ingest_communications(db: Session, sensor: Sensor, items: list[CommunicationIn], **kwargs) -> CommunicationIngestStats:
+    result = ingest_bundle(db, sensor, [], items, kind="communications", **kwargs)
+    assert result.communications is not None
+    return result.communications

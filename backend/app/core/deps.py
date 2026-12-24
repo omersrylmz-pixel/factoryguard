@@ -106,10 +106,27 @@ def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+def require_sensor_credential(sensor: Sensor | None, fingerprint: str) -> Sensor:
+    if sensor is None or sensor.credential_fingerprint != fingerprint or sensor.pairing_state not in ("legacy", "paired"):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Geçersiz veya iptal edilmiş sensör kimliği")
+    if sensor.status == "revoked":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Geçersiz veya iptal edilmiş sensör kimliği",
+                            headers={"X-FactoryGuard-Error": "sensor_revoked"})
+    return sensor
+
+
+def lock_sensor_credential(db: Session, sensor: Sensor) -> Sensor:
+    fingerprint = sensor.credential_fingerprint
+    current = db.scalar(select(Sensor).where(Sensor.id == sensor.id, Sensor.organization_id == sensor.organization_id)
+                        .with_for_update().execution_options(populate_existing=True))
+    return require_sensor_credential(current, fingerprint)
+
+
 def get_current_sensor(
     db: DbSession,
     cred: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     x_sensor_token: Annotated[str | None, Header()] = None,
+    x_expected_sensor_id: Annotated[uuid.UUID | None, Header()] = None,
 ) -> Sensor:
     """Sensör veri gönderimi ve heartbeat için kimlik doğrulama.
 
@@ -121,9 +138,11 @@ def get_current_sensor(
     if not raw or not raw.startswith("fg_snr_"):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sensör kimlik doğrulaması gerekli")
     fp = hash_token(raw)
-    sensor = db.scalar(select(Sensor).where(Sensor.credential_fingerprint == fp))
-    if sensor is None or sensor.status == "revoked":
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Geçersiz veya iptal edilmiş sensör kimliği")
+    sensor = require_sensor_credential(db.scalar(select(Sensor).where(Sensor.credential_fingerprint == fp)), fp)
+    if x_expected_sensor_id is not None and sensor.id != x_expected_sensor_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sensör kimliği uyuşmuyor",
+                            headers={"X-FactoryGuard-Error": "sensor_identity_mismatch"})
+    _bind_rls_org(db, sensor.organization_id)
     return sensor
 
 

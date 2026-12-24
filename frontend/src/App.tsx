@@ -1,6 +1,8 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { LoadingSkeleton } from "./components/foundation";
 import { useAuth } from "./hooks/useAuth";
+import { useLang } from "./i18n";
 import AppLayout from "./layouts/AppLayout";
 
 const AssetDetailPage = lazy(() => import("./pages/AssetDetailPage"));
@@ -14,22 +16,21 @@ const SensorsPage = lazy(() => import("./pages/SensorsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 
 function PageLoader() {
+  const { t } = useLang();
   return (
     <div className="flex min-h-[45vh] items-center justify-center">
-      <div className="flex items-center gap-2.5 rounded-md border border-zinc-200 bg-white px-4 py-2.5 text-xs font-medium text-zinc-600 dark:border-white/[0.08] dark:bg-[#111113] dark:text-zinc-300">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-        <span className="font-mono tracking-wide uppercase">FactoryGuard OT · Loading…</span>
-      </div>
+      <div className="w-64"><LoadingSkeleton label={t("Yükleniyor…", "Loading…")} /></div>
     </div>
   );
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { status } = useAuth();
+  const { t } = useLang();
   if (status === "loading") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 text-xs font-medium text-zinc-500 dark:bg-[#09090B] dark:text-zinc-400">
-        Oturum doğrulanıyor…
+      <div className="grid min-h-dvh place-items-center bg-fg-bg">
+        <div className="w-64"><LoadingSkeleton label={t("Oturum doğrulanıyor…", "Checking session…")} /></div>
       </div>
     );
   }

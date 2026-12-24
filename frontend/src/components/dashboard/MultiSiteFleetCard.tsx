@@ -1,3 +1,4 @@
+import { posturePresentation, sensorCountNotes } from "../../utils/telemetryStatus";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useLang } from "../../i18n";
@@ -10,16 +11,20 @@ interface Props {
   orgId: string | undefined;
 }
 
-export function buildFleetCsvRows(sites: ReadonlyArray<SiteFleetItem>): (string | number)[][] {
+type FleetCsvSite = Pick<SiteFleetItem, "site_id" | "site_name" | "industry" | "timezone" | "grade" | "health_score"
+  | "verified_assets" | "total_assets" | "verified_pct" | "sensors_online" | "sensors_total"
+  | "open_critical" | "open_high" | "open_total">;
+
+export function buildFleetCsvRows(sites: ReadonlyArray<FleetCsvSite>): (string | number)[][] {
   return sites.map((st) => [
     st.site_name,
     st.industry ?? "Industrial Plant",
     st.timezone,
-    st.grade,
-    st.health_score,
+    st.grade ?? "",
+    st.health_score ?? "",
     st.verified_assets,
     st.total_assets,
-    st.verified_pct,
+    st.verified_pct ?? "",
     st.sensors_online,
     st.sensors_total,
     st.open_critical,
@@ -31,12 +36,13 @@ export function buildFleetCsvRows(sites: ReadonlyArray<SiteFleetItem>): (string 
 export function MultiSiteFleetCard({ orgId }: Props) {
   const { t } = useLang();
   const fleetQuery = useQuery({
-    queryKey: ["fleet-overview", orgId],
-    queryFn: () => api<FleetOverview>(`/organizations/${orgId}/fleet-overview`),
+    queryKey: ["fleet-overview", orgId, "sensor"],
+    queryFn: () => api<FleetOverview>(`/organizations/${orgId}/fleet-overview?scope=sensor`),
     enabled: !!orgId,
+    refetchInterval: 30_000,
   });
 
-  const fleet = fleetQuery.data;
+  const fleet = fleetQuery.isError ? undefined : fleetQuery.data;
   const sites = fleet?.sites ?? [];
 
   function handleExportFleetCsv() {
@@ -74,21 +80,10 @@ export function MultiSiteFleetCard({ orgId }: Props) {
       )}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          {fleet && (
-            <Badge
-              tone={
-                fleet.average_health_score >= 75
-                  ? "emerald"
-                  : fleet.average_health_score >= 45
-                    ? "amber"
-                    : "red"
-              }
-              dot
-            >
-              {t(
-                `Filo Ort. Skor: ${fleet.average_health_score}/100`,
-                `Fleet Avg Score: ${fleet.average_health_score}/100`,
-              )}
+          {fleet?.average_health_score != null && (
+            <Badge tone="teal" dot>
+              {t(`Puanlanan tesis ortalaması: ${fleet.average_health_score}/100 (${fleet.scored_sites}/${fleet.total_sites})`,
+                `Scored site average: ${fleet.average_health_score}/100 (${fleet.scored_sites}/${fleet.total_sites})`)}
             </Badge>
           )}
           {sites.length > 0 && (
@@ -100,7 +95,9 @@ export function MultiSiteFleetCard({ orgId }: Props) {
       }
       noPadding
     >
-      {fleetQuery.isLoading ? (
+      {fleetQuery.isError ? (
+        <div className="p-5"><Empty>{t("Filo verileri alınamadı.", "Fleet request failed.")}</Empty></div>
+      ) : fleetQuery.isLoading ? (
         <div className="p-5">
           <Empty>{t("Filo verileri yükleniyor…", "Loading fleet posture…")}</Empty>
         </div>
@@ -128,8 +125,7 @@ export function MultiSiteFleetCard({ orgId }: Props) {
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
               {sites.map((st) => {
-                const tone =
-                  st.health_score >= 75 ? "emerald" : st.health_score >= 45 ? "amber" : "red";
+                const presentation = posturePresentation(st, false, t);
                 return (
                   <tr key={st.site_id} className="hover:bg-[#F8FAFC]">
                     <td className="px-5 py-2.5">
@@ -139,20 +135,21 @@ export function MultiSiteFleetCard({ orgId }: Props) {
                       </div>
                     </td>
                     <td className="px-4 py-2.5 font-mono">
-                      <Badge tone={tone} dot>
-                        {st.grade} · {st.health_score}/100
+                      <Badge tone={presentation.tone} dot>
+                        {presentation.label}{presentation.score != null && ` · ${presentation.value}`}
                       </Badge>
                     </td>
                     <td className="px-4 py-2.5 font-mono tabular-nums">
                       <span className="font-semibold text-[#1C2434]">
                         {st.verified_assets}/{st.total_assets}
                       </span>{" "}
-                      <span className="text-slate-500">(%{st.verified_pct})</span>
+                      {st.verified_pct != null && <span className="text-slate-500">({t(`%${st.verified_pct}`, `${st.verified_pct}%`)})</span>}
                     </td>
                     <td className="px-4 py-2.5 font-mono tabular-nums">
-                      <Badge tone={st.sensors_online > 0 ? "emerald" : "slate"} dot>
-                        {st.sensors_online}/{st.sensors_total} {t("Aktif", "Online")}
+                      <Badge tone={st.sensor_health?.requires_attention ? "amber" : st.sensors_online > 0 ? "emerald" : "slate"} dot>
+                        {st.sensors_total ? t(`${st.sensors_online}/${st.sensors_total} çevrimiçi`, `${st.sensors_online}/${st.sensors_total} online`) : t("Sensör yok", "No sensor")}
                       </Badge>
+                      {st.sensor_health && <div className="text-xs">{sensorCountNotes(st.sensor_health, t)}</div>}
                     </td>
                     <td className="px-4 py-2.5 font-mono tabular-nums">
                       {st.open_critical + st.open_high > 0 ? (

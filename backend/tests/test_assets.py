@@ -131,6 +131,8 @@ def test_asset_manual_edit_verification_and_filters(client, inventory_env, db):
             "zone_id": zone_id,
             "criticality": "critical",
             "is_verified": True,
+            "device_type": "plc",
+            "verify_fields": ["device_type"],
         },
         headers=h,
     )
@@ -142,6 +144,7 @@ def test_asset_manual_edit_verification_and_filters(client, inventory_env, db):
     assert updated["confidence"] == 1.0
     assert updated["is_verified"] is True
     assert updated["classification_label"] == "PLC (Doğrulandı)"
+    assert updated["vendor_status_label"] == "Siemens (Doğrulanmadı)"
 
     # Filtre kontrolleri
     assert client.get("/api/v1/assets?asset_type=plc", headers=h).json()["total"] == 1

@@ -1,186 +1,102 @@
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, Handle, Position, getBezierPath, getSmoothStepPath, getStraightPath, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { useLang } from "../../i18n";
 import type { GraphNode } from "../../types/api";
-import { DeviceHardwareThumb, vendorAccentColor } from "../deviceVisuals";
-import { ASSET_TYPE_LABEL } from "../ui";
+import { IndustrialDevice } from "../dashboard/IndustrialDevice";
+import { deviceIllustrationFor, deviceSizes } from "../dashboard/deviceAssets";
+import { networkDeviceName } from "./NetworkPanels";
+import { CRITICALITY_LABEL } from "../ui";
 
-export type PurdueTier = "L3" | "L2" | "L1";
-
-export function inferPurdueTier(node: GraphNode): PurdueTier {
-  if (["server", "network_device", "computer"].includes(node.asset_type)) {
-    return "L3";
-  }
-  if (
-    ["scada_server", "hmi", "engineering_workstation", "industrial_pc"].includes(
-      node.asset_type,
-    )
-  ) {
-    return "L2";
-  }
-  return "L1";
+export interface LaneData extends Record<string, unknown> {
+  title: string; count: number; width: number; height: number;
 }
 
-export interface PurdueLaneData extends Record<string, unknown> {
-  code: string;
-  title: string;
-  subtitle: string;
-  width: number;
-  height: number;
-  borderCol: string;
-  bgCol: string;
-  badgeBg: string;
-  countLabel: string;
-}
-
-export function PurdueLaneNode({ data }: NodeProps<Node<PurdueLaneData>>) {
+export function PurdueLaneNode({ data }: NodeProps<Node<LaneData>>) {
   return (
-    <div
-      style={{
-        width: data.width,
-        height: data.height,
-        borderColor: data.borderCol,
-        backgroundColor: data.bgCol,
-      }}
-      className="pointer-events-none relative rounded-[10px] border border-dashed px-4 py-3 transition-colors"
-    >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span
-            style={{ backgroundColor: data.badgeBg }}
-            className="rounded-[4px] px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-white uppercase shadow-xs"
-          >
-            {data.code}
-          </span>
-          <span className="text-xs font-bold text-[#0F172A] dark:text-[#F1F5F9]">
-            {data.title}
-          </span>
-          <span className="hidden text-[11px] text-[#64748B] sm:inline dark:text-[#94A3B8]">
-            · {data.subtitle}
-          </span>
-        </div>
-        <span className="rounded-[4px] border border-[#CBD5E1] bg-white/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#64748B] dark:border-[#1E293B] dark:bg-[#0F172A]/80 dark:text-sky-300">
-          {data.countLabel}
-        </span>
-      </div>
+    <div style={{ width: data.width, height: data.height }}
+      className="pointer-events-none flex items-start justify-between gap-2 rounded-xl border border-fg-border/65 bg-fg-surface/38 px-4 py-2.5 text-xs font-semibold text-fg-secondary">
+      <span>{data.title}</span><span className="font-mono tabular-nums">{data.count}</span>
     </div>
   );
 }
 
 export interface IndustrialDeviceNodeData extends Record<string, unknown> {
-  node: GraphNode;
-  tier: PurdueTier;
-  protocols: string[];
-  flowCount: number;
-  crossZoneCount: number;
-  isSelected: boolean;
-  isBlastNeighbor: boolean;
-  dimmed: boolean;
+  node: GraphNode; selected: boolean; dimmed: boolean; onSelect: (id: string) => void;
+  free?: boolean; compact?: boolean;
 }
 
+const handles = [
+  { id: "top", position: Position.Top }, { id: "top-left", position: Position.Top, offset: -13 },
+  { id: "top-right", position: Position.Top, offset: 13 }, { id: "right", position: Position.Right },
+  { id: "bottom", position: Position.Bottom }, { id: "bottom-left", position: Position.Bottom, offset: -13 },
+  { id: "bottom-right", position: Position.Bottom, offset: 13 }, { id: "left", position: Position.Left },
+];
+
 export function IndustrialDeviceNode({ data }: NodeProps<Node<IndustrialDeviceNodeData>>) {
-  const { node, tier, protocols, flowCount, crossZoneCount, isSelected, isBlastNeighbor, dimmed } =
-    data;
-  const vStyle = vendorAccentColor(node.vendor ?? node.classification_label);
+  const { t } = useLang();
+  const { node, selected, dimmed, onSelect, free, compact } = data;
+  const name = networkDeviceName(node, t("Adsız cihaz", "Unnamed device"));
+  const criticality = CRITICALITY_LABEL[node.criticality];
+  const label = [name, node.ip_address, `${t("Cihaz kritikliği", "Device criticality")} ${criticality}`].filter(Boolean).join(" · ");
+  const size = free && !compact ? "lg" : "md";
+  const artWidth = free ? compact ? 108 : 190 : 88;
+  const artHeight = Math.round(artWidth * deviceSizes[size].height / deviceSizes[size].width);
+  const { aspect } = deviceIllustrationFor(node.asset_type, node.device_type, node.form_factor);
+  const hardwareHalf = .46 * Math.min(artWidth, artHeight * aspect);
+  const bodyWidth = free ? compact ? 198 : 250 : 240;
+  const inset = (bodyWidth / 2) - hardwareHalf - 4;
+  return <div className="relative h-full w-full">
+    {handles.flatMap(({ id, position, offset }) => (["source", "target"] as const).map(type => <Handle key={`${type}-${id}`}
+      id={id} type={type} isConnectable={false} position={position}
+      className="pointer-events-none !size-px !min-h-0 !min-w-0 !border-0 !opacity-0"
+      style={position === Position.Left ? { top: artHeight / 2, left: inset }
+        : position === Position.Right ? { top: artHeight / 2, right: inset }
+          : offset ? { left: bodyWidth / 2 + offset } : undefined} />))}
+    <button type="button" onClick={() => onSelect(node.id)} aria-pressed={selected} aria-label={label} title={name}
+      className={`group relative mx-auto flex w-fit max-w-full flex-col items-center rounded text-center ${free ? "cursor-grab active:cursor-grabbing" : "nodrag cursor-pointer"} ${dimmed ? "opacity-70 hover:opacity-100 focus-visible:opacity-100" : ""}`}>
+      <span className="relative grid place-items-center">
+        <IndustrialDevice type={node.asset_type} deviceType={node.device_type} formFactor={node.form_factor}
+          size={size} frameWidth={artWidth} decorative />
+      </span>
+      <span className={`mt-0.5 max-w-full rounded-sm border-b-2 px-2 pb-0.5 leading-tight font-semibold [overflow-wrap:anywhere] ${free && !compact ? "line-clamp-2 text-[18px]" : "line-clamp-1 text-[15px]"} ${selected ? "border-fg-accent text-fg-accent" : "border-transparent text-fg-text group-hover:border-fg-muted"}`}>{name}</span>
+      <span className="fg-network-ip max-w-full truncate px-2 font-mono text-[13px] leading-tight text-fg-secondary">{node.ip_address || "—"}</span>
+    </button>
+  </div>;
+}
 
-  const statusColor =
-    node.criticality === "critical" || node.criticality === "high"
-      ? "#EF4444"
-      : node.is_verified
-        ? "#10B981"
-        : "#F59E0B";
+export interface CommunicationData extends Record<string, unknown> {
+  label?: string; route?: "direct" | "curved" | "loop"; selected?: boolean; bend?: number;
+}
 
-  const borderClass = isSelected
-    ? "border-[#38BDF8] ring-2 ring-[#38BDF8]/40 shadow-[0_0_24px_rgba(56,189,248,0.35)]"
-    : isBlastNeighbor
-      ? "border-amber-400/80 shadow-[0_0_16px_rgba(245,158,11,0.22)]"
-      : node.criticality === "critical" || node.criticality === "high"
-        ? "border-rose-500/60"
-        : node.is_verified
-          ? "border-emerald-500/45"
-          : "border-amber-500/50";
+export function communicationPath(points: Parameters<typeof getSmoothStepPath>[0], route: CommunicationData["route"], bend = 0) {
+  const { sourceX, sourceY, targetX, targetY } = points;
+  if (route === "loop") return [`M ${sourceX},${sourceY} C ${sourceX + 100},${sourceY} ${targetX},${targetY - 88} ${targetX},${targetY}`, sourceX + 24, targetY - 13] as const;
+  if (bend) {
+    const mx = (sourceX + targetX) / 2;
+    const my = (sourceY + targetY) / 2;
+    const length = Math.hypot(targetX - sourceX, targetY - sourceY) || 1;
+    const cx = mx - (targetY - sourceY) * bend / length;
+    const cy = my + (targetX - sourceX) * bend / length;
+    return [`M ${sourceX},${sourceY} Q ${cx},${cy} ${targetX},${targetY}`, (mx + cx) / 2, (my + cy) / 2] as const;
+  }
+  if (route === "direct") return getStraightPath(points);
+  if (route === "curved") return getBezierPath({ ...points, curvature: .18 });
+  return getSmoothStepPath(points);
+}
 
+export function CommunicationPath({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd, style }: EdgeProps<Edge<CommunicationData>>) {
+  const [path, labelX, labelY] = communicationPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 12, offset: 12 }, data?.route, data?.bend);
   return (
-    <div
-      style={{ opacity: dimmed ? 0.18 : 1 }}
-      className={`group relative w-[206px] cursor-pointer rounded-[8px] border bg-white p-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 dark:bg-[#0F172A] ${borderClass}`}
-    >
-      <Handle
-        type="target"
-        position={Position.Top}
-        className="!h-2 !w-2 !border-none !bg-sky-400"
-      />
-
-      <div className="mb-2 h-1 w-full rounded-full" style={{ backgroundColor: statusColor }} />
-
-      <div className="mb-1.5 flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1.5">
-          <span
-            style={{ backgroundColor: vStyle.bg, color: vStyle.text }}
-            className="rounded-[3px] px-1.5 py-0.5 font-mono text-[8.5px] font-bold tracking-wider"
-          >
-            {vStyle.brand.slice(0, 12)}
-          </span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[8.5px] font-bold text-[#64748B] dark:bg-[#1E293B] dark:text-sky-300">
-            {tier}
-          </span>
-        </div>
-
-        <span className="inline-flex items-center gap-1 font-mono text-[9px] font-bold">
-          <span
-            className="h-2 w-2 rounded-full shadow-[0_0_6px_currentColor]"
-            style={{ backgroundColor: statusColor, color: statusColor }}
-          />
-          <span className="text-[#64748B] dark:text-[#94A3B8]">{flowCount}f</span>
-        </span>
-      </div>
-
-      <div className="flex items-center gap-2.5">
-        <DeviceHardwareThumb
-          assetType={node.asset_type}
-          vendor={node.vendor}
-          isVerified={node.is_verified}
-          criticality={node.criticality}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-xs font-bold text-[#0F172A] tabular-nums dark:text-white">
-            {node.ip_address || node.label}
-          </div>
-          <div
-            className="truncate text-[10.5px] font-semibold text-[#64748B] dark:text-[#CBD5E1]"
-            title={node.label}
-          >
-            {node.label !== node.ip_address ? node.label : ASSET_TYPE_LABEL[node.asset_type]}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-[#E2E8F0] pt-1.5 dark:border-[#1E293B]">
-        <div className="flex flex-wrap gap-1">
-          {protocols.slice(0, 2).map((p) => (
-            <span
-              key={p}
-              className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.2 font-mono text-[8.5px] font-bold text-sky-700 dark:text-sky-300"
-            >
-              {p}
-            </span>
-          ))}
-        </div>
-        {crossZoneCount > 0 && (
-          <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-bold text-rose-600 dark:text-rose-300">
-            ! {crossZoneCount} X-ZONE
-          </span>
-        )}
-      </div>
-
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        className="!h-2 !w-2 !border-none !bg-sky-400"
-      />
-    </div>
+    <>
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={18} />
+      {/* An axis-aligned SVG path has zero height or width in its focus bounds. */}
+      {data?.route === "direct" && <rect x={labelX - 4} y={labelY - 4} width={8} height={8} fill="transparent" aria-hidden="true" pointerEvents="none" />}
+      {data?.label && <EdgeLabelRenderer>
+        <span className={`pointer-events-none absolute rounded-sm px-2 py-1 text-xs font-semibold ${data.selected ? "bg-fg-brand text-[#111111]" : "border border-fg-border bg-fg-surface text-fg-text"}`}
+          style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{data.label}</span>
+      </EdgeLabelRenderer>}
+    </>
   );
 }
 
-export const PURDUE_NODE_TYPES = {
-  purdueLane: PurdueLaneNode,
-  industrialDevice: IndustrialDeviceNode,
-};
+export const PURDUE_NODE_TYPES = { purdueLane: PurdueLaneNode, industrialDevice: IndustrialDeviceNode };
+export const NETWORK_EDGE_TYPES = { communication: CommunicationPath };

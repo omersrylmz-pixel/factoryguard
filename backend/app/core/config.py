@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_SECRET = "dev-only-insecure-secret-change-me-0123456789"
@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     retention_days: int = 90
     enable_background_scheduler: bool = True
     scheduler_interval_seconds: int = 300
+    sensor_offline_threshold_seconds: int = 180
+    observation_freshness_seconds: int = 900
+    sensor_pairing_ttl_seconds: int = Field(600, ge=30, le=3600)
+    sensor_pairing_max_attempts_per_minute: int = Field(20, ge=2, le=300)
+
+    @model_validator(mode="after")
+    def _check_telemetry_intervals(self):
+        if self.sensor_offline_threshold_seconds < 1 or self.observation_freshness_seconds < 1:
+            raise ValueError("Telemetry thresholds must be positive")
+        return self
 
     # Kurumsal Dizin & SSO (LDAP / Active Directory & OIDC) Bağlayıcı Ayarları
     ldap_server_url: str | None = None

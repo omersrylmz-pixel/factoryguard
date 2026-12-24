@@ -10,7 +10,10 @@
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -147,7 +150,10 @@ class Comm:
 
 
 class Normalizer:
-    def __init__(self, sensor_id: str, source: str = "zeek"):
+    def __init__(
+        self, sensor_id: str, source: str = "zeek", *,
+        device_loader: Callable[[str], Device | None] | None = None, stream_key: str | None = None,
+    ):
         self.sensor_id = sensor_id
         self.source = source
         self.devices: dict[str, Device] = {}
@@ -155,11 +161,17 @@ class Normalizer:
         self.rejected = 0
         self.non_unicast_skipped = 0
         self._seen_uids: set[str] = set()
+        self._device_loader = device_loader
+        self._stream_key = stream_key
+        self._sessions: list[dict] = []
 
     def _dev(self, ip: str) -> Device | None:
         if not is_device_address(ip):
             return None
-        return self.devices.setdefault(ip, Device(ip=ip))
+        if ip not in self.devices:
+            previous = self._device_loader(ip) if self._device_loader else None
+            self.devices[ip] = previous or Device(ip=ip)
+        return self.devices[ip]
 
     def _log(self, zeek_log: str) -> str:
         """Kanıt kaynağı etiketi: Zeek için gerçek log adı, PCAP için `pcap_flow` / `pcap_dpi`."""
@@ -181,16 +193,16 @@ class Normalizer:
             d.protocol_messages.add(message)
 
     # ---- conn.log ----
-    def add_conn(self, r: dict):
+    def add_conn(self, r: dict, *, position: str | None = None):
         uid = r.get("uid")
-        if uid and uid in self._seen_uids:
+        if self._stream_key is None and uid and uid in self._seen_uids:
             return  # aynı bağlantı tekrarı
         src, dst = valid_ip(r.get("id.orig_h")), valid_ip(r.get("id.resp_h"))
         iso = ts_to_iso(r.get("ts"))
         if not src or not dst or not iso:
             self.rejected += 1
             return
-        if uid:
+        if self._stream_key is None and uid:
             self._seen_uids.add(uid)
         if not is_device_address(src) or not is_device_address(dst):
             self.non_unicast_skipped += 1
@@ -217,6 +229,18 @@ class Normalizer:
                 d.mac = mac
             if proto and conf == "observed":
                 d.protocols.add(proto)
+        if self._stream_key is not None:
+            identity = [self._stream_key, src, sport, dst, dport, r.get("proto"), iso]
+            identity += [uid] if uid else [position, r]
+            self._sessions.append({
+                "source": self.source, "event_id": hashlib.sha256(
+                    json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest(),
+                "source_ip": src, "destination_ip": dst, "source_port": sport, "destination_port": dport,
+                "transport": r.get("proto"), "protocol": proto, "protocol_confidence": conf,
+                "connection_count": 1, "first_seen_at": iso, "last_seen_at": end_iso,
+            })
+            return
         # Anahtar protokolü içermez: aynı akışın payload'sız bağlantıları (ör. yalnızca
         # TCP el sıkışma) ayrı kayda bölünmesin. Güven yalnızca yukarı yükseltilir.
         key = (src, dst, r.get("proto"), dport)
@@ -256,9 +280,15 @@ class Normalizer:
             return
         for a in answers:
             ip = valid_ip(a)
-            if ip and ip in self.devices and ipaddress.ip_address(ip).is_private and not self.devices[ip].hostname:
-                self.devices[ip].hostname = q
-                self.devices[ip].evidence.add("dns.log")
+            if not ip or not ipaddress.ip_address(ip).is_private:
+                continue
+            device = self.devices.get(ip)
+            if device is None and self._device_loader:
+                device = self._device_loader(ip)
+            if device is not None and not device.hostname:
+                device.hostname = q
+                device.evidence.add("dns.log")
+                self.devices[ip] = device
 
     # ---- modbus.log ----
     def add_modbus(self, r: dict):
@@ -372,6 +402,8 @@ class Normalizer:
         return out
 
     def communications(self) -> list[dict]:
+        if self._stream_key is not None:
+            return self._sessions
         out = []
         for c in sorted(self.comms.values(), key=lambda x: (x.source_ip, x.destination_ip, x.destination_port or 0)):
             out.append({

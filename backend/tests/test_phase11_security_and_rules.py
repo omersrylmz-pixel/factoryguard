@@ -16,7 +16,7 @@ from app.models import AssetObservation
 from app.modules.auth.service import throttle
 from app.modules.auth.totp import totp_code
 from app.modules.vulnerabilities.version_match import matches_firmware_version
-from tests.conftest import PASSWORD
+from tests.conftest import PASSWORD, live_payload
 
 
 def _build_s7_stop_pcap(src_ip: str, dst_ip: str) -> bytes:
@@ -104,7 +104,7 @@ def test_nine_rules_stream_upload_kev_retention_and_syslog_push(client, make_org
     enroll = client.post(
         "/api/v1/sensors/enroll",
         headers=h,
-        json={"site_id": site["id"], "name": "span-bursa-01", "version": "0.2.0"},
+        json={"site_id": site["id"], "name": "span-bursa-01", "version": "0.2.0", "source_profile": "live_zeek"},
     ).json()
     sensor_id = enroll["id"]
     s_headers = {"X-Sensor-Token": enroll["sensor_token"]}
@@ -130,16 +130,18 @@ def test_nine_rules_stream_upload_kev_retention_and_syslog_push(client, make_org
         headers=h,
         json={
             "asset_type": "plc",
-            "vendor": "Siemens AG",
-            "model": "SIMATIC S7-1200",
+            "vendor": "Fixture Lab",
+            "model": "Range Controller",
             "firmware_version": "4.2.1",
             "is_verified": True,
+            "verify_fields": ["vendor", "model", "firmware_version"],
         },
     )
-    client.post(
-        "/api/v1/ingest/communications",
+    event = datetime.now(UTC)
+    admitted = client.post(
+        "/api/v1/ingest/batches",
         headers=s_headers,
-        json={
+        json=live_payload({
             "communications": [
                 {
                     "sensor_id": "span-bursa-01",
@@ -151,16 +153,21 @@ def test_nine_rules_stream_upload_kev_retention_and_syslog_push(client, make_org
                     "protocol_confidence": "observed",
                     "destination_port": 23,
                     "connection_count": 3,
-                    "first_seen_at": "2026-12-10T10:00:00Z",
-                    "last_seen_at": "2026-12-10T10:05:00Z",
+                    "first_seen_at": (event - timedelta(seconds=10)).isoformat(),
+                    "last_seen_at": event.isoformat(),
                 }
             ]
-        },
+        }),
     )
+    assert admitted.status_code == 200, admitted.text
 
-    # 3. CISA KEV beslemesini yükle -> S7-1200 v4.2.1 (<4.5.0 aralığı) ile KNOWN_VULNERABILITY üretmeli
+    # 3. Yerel KEV yükleme ve bağımsız sentetik sürüm aralığı eşleşmesi
     kev = client.post("/api/v1/vulnerabilities/seed-kev", headers=h)
     assert kev.status_code == 200 and kev.json()["inserted"] >= 6
+    assert client.post("/api/v1/vulnerabilities/catalog", headers=h, json={
+        "cve_id": "FG-TEST-RANGE", "vendor": "Fixture Lab", "product": "Range Controller",
+        "version_exact": ">=4.0,<4.5.0", "cvss": 6.0, "description": "Sentetik sürüm aralığı fixture kaydı.",
+    }).status_code == 201
 
     risks = client.get("/api/v1/risks?limit=200", headers=h).json()["items"]
     rule_keys = {r["rule_key"] for r in risks}

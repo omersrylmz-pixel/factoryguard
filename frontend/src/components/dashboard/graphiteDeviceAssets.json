@@ -1,0 +1,98 @@
+{
+  "computer": {
+    "asset": "computer",
+    "aspect": 1.374861
+  },
+  "dcs_controller": {
+    "asset": "dcs-controller",
+    "aspect": 1.396757
+  },
+  "energy_meter": {
+    "asset": "energy-meter",
+    "aspect": 0.981262
+  },
+  "engineering_workstation": {
+    "asset": "engineering-workstation",
+    "aspect": 1.299688
+  },
+  "firewall": {
+    "asset": "firewall",
+    "aspect": 5.489529
+  },
+  "historian": {
+    "asset": "historian",
+    "aspect": 0.962002
+  },
+  "hmi": {
+    "asset": "hmi",
+    "aspect": 1.561002
+  },
+  "industrial_camera": {
+    "asset": "industrial-camera",
+    "aspect": 0.885928
+  },
+  "industrial_gateway": {
+    "asset": "industrial-gateway",
+    "aspect": 0.318534
+  },
+  "industrial_pc": {
+    "asset": "industrial-pc",
+    "aspect": 1.347644
+  },
+  "network_device": {
+    "asset": "network-device",
+    "aspect": 3.561717
+  },
+  "networked_sensor": {
+    "asset": "networked-sensor",
+    "aspect": 0.373145
+  },
+  "plc:compact": {
+    "asset": "plc-compact",
+    "aspect": 0.514349
+  },
+  "plc:modular": {
+    "asset": "plc-modular",
+    "aspect": 2.222078
+  },
+  "remote_io": {
+    "asset": "remote-io",
+    "aspect": 1.28678
+  },
+  "robot_controller": {
+    "asset": "robot-controller",
+    "aspect": 1.14316
+  },
+  "router": {
+    "asset": "router",
+    "aspect": 1.494297
+  },
+  "rtu": {
+    "asset": "rtu",
+    "aspect": 0.498623
+  },
+  "scada_server": {
+    "asset": "scada-server",
+    "aspect": 2.742033
+  },
+  "server": {
+    "asset": "server",
+    "aspect": 5.223077
+  },
+  "industrial_switch": {
+    "asset": "switch",
+    "aspect": 0.664769
+  },
+  "unknown_device": {
+    "asset": "unknown-device",
+    "aspect": 0.501805
+  },
+  "vfd": {
+    "asset": "vfd",
+    "aspect": 0.465999
+  },
+  "wireless_access_point": {
+    "asset": "wireless-access-point",
+    "aspect": 1.393124
+  }
+}

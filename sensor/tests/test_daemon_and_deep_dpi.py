@@ -5,7 +5,6 @@ import socket
 import struct
 from pathlib import Path
 
-from sensor.cli import run as zeek_run
 from sensor.daemon import SensorWatchDaemon
 from sensor.exporter.http_exporter import SensorExporter
 from sensor.parsers.pcap_binary import _inspect_industrial_payload, parse_pcap_bytes
@@ -98,6 +97,9 @@ def test_sensor_watch_daemon_zeek_and_pcap_spool(tmp_path: Path):
 
     def fake_transport(url: str, payload: dict | None, headers: dict, timeout: float) -> dict:
         calls.append((url, payload))
+        if url.endswith("/ingest/batches"):
+            return {"receipt_batch_id": payload["batch_id"],
+                    **{key: {"received": len(payload[key])} for key in ("observations", "communications")}}
         return {"ok": True}
 
     exporter = SensorExporter(
@@ -117,7 +119,7 @@ def test_sensor_watch_daemon_zeek_and_pcap_spool(tmp_path: Path):
     daemon = SensorWatchDaemon(
         sensor_id="span-daemon-01",
         exporter=exporter,
-        zeek_runner=zeek_run,
+        checkpoint_path=tmp_path / 'checkpoint.sqlite3',
         logs_dir=zeek_dir,
         pcap_spool_dir=spool_dir,
         interval_seconds=0.01,
@@ -127,7 +129,7 @@ def test_sensor_watch_daemon_zeek_and_pcap_spool(tmp_path: Path):
     c1 = daemon.run_cycle()
     assert c1["zeek_exported"] is True
     assert c1["pcaps_exported"] == 1
-    assert c1["heartbeat_sent"] is False
+    assert c1["heartbeat_sent"] is True
     assert c1["errors"] == []
 
     # Second cycle (unchanged files): skips duplicate export and sends heartbeat instead

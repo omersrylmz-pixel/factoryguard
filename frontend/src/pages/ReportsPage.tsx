@@ -1,7 +1,12 @@
+import { useDemoPresence, useEvidenceScope } from "../hooks/useEvidenceScope";
+import { OperationalEmpty } from "../components/OperationalEmpty";
+import { deviceTypeLabel } from "../components/assetTaxonomy";
+import { DeviceTypeOptions } from "../components/DeviceTypeOptions";
+import type { EvidenceScope } from "../types/api";
+import { evidenceScopeLabel, evidenceScopes } from "../utils/telemetryStatus";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  ASSET_TYPE_LABEL,
   Badge,
   Button,
   Card,
@@ -20,7 +25,6 @@ import { bi, useLang } from "../i18n";
 import { api, apiDownload } from "../services/api";
 import { downloadCsvFile } from "../utils/download";
 import type {
-  AssetType,
   Criticality,
   ReportSummary,
   RiskRuleKey,
@@ -54,6 +58,7 @@ export default function ReportsPage() {
   const { activeOrg, canAdmin } = useAuth();
   const { t } = useLang();
   const [siteId, setSiteId] = useState("");
+  const { scope, selectScope } = useEvidenceScope();
 
   // Canlı SIEM Syslog / Webhook iletimi
   const [siemMode, setSiemMode] = useState<"udp_syslog" | "webhook">("udp_syslog");
@@ -78,6 +83,7 @@ export default function ReportsPage() {
   const [invZoneId, setInvZoneId] = useState("");
   const [invCriticality, setInvCriticality] = useState("");
   const [invVerified, setInvVerified] = useState("");
+  const [invDeviceType, setInvDeviceType] = useState("");
 
   // Risk raporu filtreleri
   const [riskStatus, setRiskStatus] = useState("");
@@ -100,19 +106,26 @@ export default function ReportsPage() {
   });
 
   const summaryQuery = useQuery({
-    queryKey: ["report-summary", activeOrg?.id, siteId],
+    queryKey: ["report-summary", activeOrg?.id, siteId, scope],
     queryFn: () =>
-      api<ReportSummary>(`/reports/summary${siteId ? `?site_id=${siteId}` : ""}`),
+      api<ReportSummary>(`/reports/summary?scope=${scope}${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ""}`),
     enabled: !!activeOrg,
   });
 
+  const operationalEmpty = scope === "sensor" && summaryQuery.isSuccess && summaryQuery.data.assets.total === 0
+    && summaryQuery.data.risks.total === 0 && summaryQuery.data.communications.total_flows === 0;
+  const hasDemo = useDemoPresence(activeOrg?.id, "assets", operationalEmpty, siteId);
   const sites = sitesQuery.data ?? [];
   const allZones = zonesQuery.data ?? [];
   const filteredZones = siteId ? allZones.filter((z) => z.site_id === siteId) : allZones;
   const s = summaryQuery.data;
 
-  function buildInventoryQuery(): string {
+  function buildInventoryQuery(format: "csv" | "pdf"): string {
     const p = new URLSearchParams();
+    p.set("format", format);
+    p.set("scope", scope);
+    p.set("include_intelligence", "true");
+    if (invDeviceType) p.set("device_type", invDeviceType);
     if (siteId) p.set("site_id", siteId);
     if (invZoneId) p.set("zone_id", invZoneId);
     if (invCriticality) p.set("criticality", invCriticality);
@@ -124,6 +137,7 @@ export default function ReportsPage() {
 
   function buildRisksQuery(): string {
     const p = new URLSearchParams();
+    p.set("scope", scope);
     if (siteId) p.set("site_id", siteId);
     if (riskStatus) p.set("status", riskStatus);
     if (riskSeverity) p.set("severity", riskSeverity);
@@ -169,8 +183,8 @@ export default function ReportsPage() {
       complianceRows.map((fr) => [
         fr.code,
         fr.title,
-        fr.score,
-        fr.score >= 80 ? "STRONG_READINESS" : fr.score >= 50 ? "PARTIAL_READINESS" : "GAP_DETECTED",
+        fr.score ?? "",
+        fr.score == null ? "UNAVAILABLE" : fr.score >= 80 ? "STRONG_READINESS" : fr.score >= 50 ? "PARTIAL_READINESS" : "GAP_DETECTED",
         fr.formula,
         fr.detail,
         s.site_name ?? "All Sites",
@@ -201,6 +215,9 @@ export default function ReportsPage() {
               </svg>
               <span>{t("Yönetici & IEC 62443 Özetini Yazdır", "Print Executive & IEC 62443 Brief")}</span>
             </Button>
+            <Select aria-label={t("Veri kapsamı", "Evidence scope")} value={scope} onChange={e => selectScope(e.target.value as EvidenceScope)}>
+              {evidenceScopes.map(value => <option key={value} value={value}>{evidenceScopeLabel(value, t)}</option>)}
+            </Select>
             <div className="w-56">
               <Select
                 aria-label={t("Fabrika kapsamı", "Site scope")}
@@ -223,16 +240,19 @@ export default function ReportsPage() {
       />
 
       <ErrorBox error={downloadErr || summaryQuery.error} />
+      {summaryQuery.isLoading && <p role="status">{t("Rapor yükleniyor…", "Loading report…")}</p>}
+      {operationalEmpty && <OperationalEmpty hasDemo={hasDemo} onDemo={() => selectScope("demo")} />}
 
       {/* 4 TailAdmin StatCard — Canlı Yönetici Özeti */}
       {s && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label={t("Rapor Kapsamındaki Varlık", "Assets in Report Scope")}
+            animateValue={false}
             value={s.assets.total}
             hint={t(
-              `Doğrulanan: ${s.assets.verified} · Bekleyen: ${s.assets.unverified}`,
-              `Verified: ${s.assets.verified} · Pending: ${s.assets.unverified}`,
+              `Doğrulanan: ${s.assets.verified} · Bekleyen: ${s.assets.unverified} · Endüstriyel: ${s.assets.industrial}`,
+              `Verified: ${s.assets.verified} · Pending: ${s.assets.unverified} · Industrial: ${s.assets.industrial}`,
             )}
             tone="teal"
             badge={{
@@ -285,7 +305,7 @@ export default function ReportsPage() {
           />
 
           <StatCard
-            label={t("Gözlemlenen İletişim Akışı", "Observed Network Flows")}
+            label={t("Kayıtlı İletişim Akışları", "Recorded Network Flows")}
             value={s.communications.total_flows}
             hint={t(
               `${s.sensors.active}/${s.sensors.total} aktif sensör`,
@@ -344,16 +364,22 @@ export default function ReportsPage() {
                 <option value="false">{t("Doğrulanmamış", "Unverified")}</option>
               </Select>
             </Field>
+            <Field label={t("Cihaz türü", "Device type")}>
+              <Select value={invDeviceType} onChange={e => setInvDeviceType(e.target.value)}>
+                <option value="">{t("Tüm türler", "All types")}</option>
+                <DeviceTypeOptions />
+              </Select>
+            </Field>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-2.5 border-t border-[#E2E8F0] pt-4">
+          <div className="mt-5 flex flex-wrap gap-2.5 border-t border-fg-border pt-4">
             <Button
               variant="primary"
               disabled={busyKey !== null}
               onClick={() =>
                 handleDownload(
                   "inv-pdf",
-                  `/reports/inventory.pdf${buildInventoryQuery()}`,
+                  `/reports/inventory${buildInventoryQuery("pdf")}`,
                   "factoryguard-inventory.pdf",
                 )
               }
@@ -368,7 +394,7 @@ export default function ReportsPage() {
               onClick={() =>
                 handleDownload(
                   "inv-csv",
-                  `/reports/inventory.csv${buildInventoryQuery()}`,
+                  `/reports/inventory${buildInventoryQuery("csv")}`,
                   "factoryguard-inventory.csv",
                 )
               }
@@ -420,7 +446,7 @@ export default function ReportsPage() {
             </Field>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-2.5 border-t border-[#E2E8F0] pt-4">
+          <div className="mt-5 flex flex-wrap gap-2.5 border-t border-fg-border pt-4">
             <Button
               variant="primary"
               disabled={busyKey !== null}
@@ -540,8 +566,8 @@ export default function ReportsPage() {
       {s && (
         <Card
           title={t(
-            "IEC 62443-3-3 & NIST SP 800-82 Endüstriyel Uyumluluk Matrisi (FR1 – FR7)",
-            "IEC 62443-3-3 & NIST SP 800-82 Industrial Compliance Matrix (FR1 – FR7)",
+            "IEC 62443-3-3 ve NIST SP 800-82 bağlamında pasif hazırlık göstergeleri",
+            "Passive readiness indicators with IEC 62443-3-3 and NIST SP 800-82 context",
           )}
           subtitle={t(
             "Canlı fabrika envanteri, ağ segmentasyonu ve açık risk bulgularına göre 7 Temel Gereksinim (Foundational Requirements) değerlendirmesi",
@@ -550,13 +576,16 @@ export default function ReportsPage() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Badge
-                tone={(s.iec62443?.overall_readiness_pct ?? 0) >= 80 ? "emerald" : "amber"}
+                tone={s.iec62443?.overall_readiness_pct == null ? "slate"
+                  : s.iec62443.overall_readiness_pct >= 80 ? "emerald" : "amber"}
                 dot
               >
-                {t(
-                  `Pasif Hazırlık Göstergesi: %${s.iec62443?.overall_readiness_pct ?? 0} (FR1–FR7 Ort.)`,
-                  `Passive Readiness Indicator: ${s.iec62443?.overall_readiness_pct ?? 0}% (FR1–FR7 Avg)`,
-                )}
+                {s.iec62443?.overall_readiness_pct == null
+                  ? t("Hazırlık puanı hesaplanamadı", "Readiness score unavailable")
+                  : t(
+                      `Pasif Hazırlık Göstergesi: %${s.iec62443.overall_readiness_pct} (FR1–FR7 Ort.)`,
+                      `Passive Readiness Indicator: ${s.iec62443.overall_readiness_pct}% (FR1–FR7 Avg)`,
+                    )}
               </Badge>
               <Button size="sm" variant="secondary" onClick={handleExportComplianceCsv}>
                 {t("↓ Matrisi CSV İndir", "↓ Export Matrix CSV")}
@@ -572,7 +601,7 @@ export default function ReportsPage() {
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {complianceRows.map((fr) => {
               const toneColor =
-                fr.score >= 80
+                fr.score == null ? "border-t-slate-400 text-slate-500" : fr.score >= 80
                   ? "border-t-emerald-500 text-emerald-600 dark:text-emerald-400"
                   : fr.score >= 50
                     ? "border-t-amber-500 text-amber-600 dark:text-amber-400"
@@ -581,14 +610,14 @@ export default function ReportsPage() {
                 <div
                   key={fr.code}
                   title={fr.formula}
-                  className={`rounded-[6px] border border-[#CBD5E1] border-t-2 bg-[#F8FAFC] p-4 dark:border-[#1E293B] dark:bg-[#161F30] ${toneColor}`}
+                  className={`rounded-[6px] border border-fg-border border-t-2 bg-fg-elevated p-4 dark:border-fg-border dark:bg-fg-elevated ${toneColor}`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[11px] font-bold uppercase">{fr.code}</span>
-                    <span className="font-mono text-sm font-bold">%{fr.score}</span>
+                    <span className="font-mono text-sm font-bold">{fr.score == null ? "—" : t(`%${fr.score}`, `${fr.score}%`)}</span>
                   </div>
-                  <div className="mt-1 text-xs font-bold text-[#1C2434]">{fr.title}</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">{fr.detail}</p>
+                  <div className="mt-1 text-xs font-bold text-fg-text">{fr.title}</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-fg-secondary">{fr.detail}</p>
                   <div className="mt-1.5 font-mono text-[9.5px] text-zinc-400">{fr.formula}</div>
                 </div>
               );
@@ -605,15 +634,15 @@ export default function ReportsPage() {
             subtitle={t("Envanterdeki endüstriyel rol kırılımı", "Industrial role breakdown across inventory")}
           >
             <div className="space-y-2 text-xs">
-              {Object.entries(s.assets.by_type).map(([type, count]) => (
+              {Object.entries(s.assets.by_device_type ?? s.assets.by_type).map(([type, count]) => (
                 <div
                   key={type}
-                  className="flex items-center justify-between border-b border-[#E2E8F0] pb-2"
+                  className="flex items-center justify-between border-b border-fg-border pb-2"
                 >
                   <span className="font-medium text-slate-700">
-                    {ASSET_TYPE_LABEL[type as AssetType] ?? type}
+                    {deviceTypeLabel(type, t)}
                   </span>
-                  <span className="font-mono font-bold text-[#1C2434]">{count}</span>
+                  <span className="font-mono font-bold text-fg-text">{count}</span>
                 </div>
               ))}
             </div>
@@ -627,10 +656,10 @@ export default function ReportsPage() {
               {(["critical", "high", "medium", "low"] as Criticality[]).map((sev) => (
                 <div
                   key={sev}
-                  className="flex items-center justify-between border-b border-[#E2E8F0] pb-2"
+                  className="flex items-center justify-between border-b border-fg-border pb-2"
                 >
                   <CriticalityBadge value={sev} />
-                  <span className="font-mono font-bold text-[#1C2434]">
+                  <span className="font-mono font-bold text-fg-text">
                     {s.risks.by_severity[sev] ?? 0}
                   </span>
                 </div>
@@ -652,10 +681,10 @@ export default function ReportsPage() {
               {(Object.keys(RULE_LABELS) as RiskRuleKey[]).map((rk) => (
                 <div
                   key={rk}
-                  className="flex items-center justify-between border-b border-[#E2E8F0] pb-2"
+                  className="flex items-center justify-between border-b border-fg-border pb-2"
                 >
                   <span className="text-slate-700">{RULE_LABELS[rk]}</span>
-                  <span className="font-mono font-bold text-[#1C2434]">
+                  <span className="font-mono font-bold text-fg-text">
                     {s.risks.by_rule[rk] ?? 0}
                   </span>
                 </div>

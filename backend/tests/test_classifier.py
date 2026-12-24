@@ -74,7 +74,7 @@ def test_hostname_pattern_matrix():
     for hostname, expected_type in cases:
         res = infer_from_evidence(
             current_type="unknown_device",
-            is_verified=False,
+            type_verified=False,
             vendor=None,
             hostname=hostname,
             observed_protocols=[],
@@ -87,7 +87,7 @@ def test_hostname_pattern_matrix():
 def test_infer_from_evidence_no_guessing_and_verified_override():
     bare = infer_from_evidence(
         current_type="unknown_device",
-        is_verified=False,
+        type_verified=False,
         vendor=None,
         hostname=None,
         observed_protocols=[],
@@ -99,7 +99,7 @@ def test_infer_from_evidence_no_guessing_and_verified_override():
 
     inferred = infer_from_evidence(
         current_type="unknown_device",
-        is_verified=False,
+        type_verified=False,
         vendor=None,
         hostname="plc-substation-01",
         observed_protocols=["mms"],
@@ -112,7 +112,8 @@ def test_infer_from_evidence_no_guessing_and_verified_override():
 
     verified = infer_from_evidence(
         current_type="plc",
-        is_verified=True,
+        type_verified=True,
+        vendor_verified=True,
         vendor="Siemens AG",
         hostname="plc-press-01",
         observed_protocols=["s7comm"],

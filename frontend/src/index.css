@@ -1,79 +1,96 @@
 @import "tailwindcss";
+@import "./design-tokens.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
-    --font-sans: "Plus Jakarta Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --font-display: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
-    --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
-    color-scheme: light;
-  }
-
-  html.dark {
-    color-scheme: dark;
-  }
-
   body {
-    font-family: var(--font-sans);
-    background-color: #F4F4F5;
-    color: #09090B;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    letter-spacing: -0.011em;
-    transition:
-      background-color 150ms ease,
-      color 150ms ease;
+    font-family: var(--fg-font-interface);
+    background-color: var(--fg-bg);
+    color: var(--fg-text);
   }
 
   h1,
   h2,
   h3,
   .font-display {
-    font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    font-family: var(--fg-font-interface);
   }
 
   code,
   pre,
+  .font-mono {
+    font-family: var(--fg-font-technical);
+  }
+
   td,
-  .font-mono,
   .tabular-nums {
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum" 1, "zero" 1;
   }
 
   select,
   option {
-    background-color: #FFFFFF;
-    color: #09090B;
+    background-color: var(--fg-surface);
+    color: var(--fg-text);
   }
 
-  html.dark select,
-  html.dark option {
-    background-color: #111113;
-    color: #FAFAFA;
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: var(--fg-focus);
+    outline-offset: 2px;
   }
 }
 
-/* ============================================================================
- * KESKİN ENDÜSTRİYEL KARBON / ZINC KOMUTA MODU (html.dark)
- * Ana zemin: #09090B (Zinc-950)
- * Kart yüzeyi: #111113
- * İkincil / Buton yüzeyi: #18181B (Zinc-900)
- * Kenarlıklar: 1px solid rgba(255, 255, 255, 0.08)
- * ============================================================================ */
-html.dark body {
-  background-color: #09090B;
-  color: #F4F4F5;
+/* Keep a visible focus ring on legacy controls with outline-none utilities. */
+#root :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: var(--fg-focus);
+  outline-offset: 2px;
 }
 
-/* Ana zemin */
+.fg-dialog::backdrop {
+  background: var(--fg-backdrop);
+}
+
+.fg-inspection-overlay::backdrop {
+  background: rgb(16 17 18 / 18%);
+}
+
+.fg-network-overview .fg-network-ip {
+  visibility: hidden;
+}
+
+.fg-network-graph .react-flow__edgelabel-renderer {
+  z-index: 3;
+}
+
+.react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--fg-accent) !important;
+}
+
+.fg-scroll-shell {
+  scrollbar-color: var(--fg-border) transparent;
+}
+
+@media (max-height: 32rem) {
+  .fg-sidebar-nav {
+    overflow-y: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root *, #root *::before, #root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Legacy page and network classes use the same theme during migration. */
 html.dark .bg-\[\#F1F5F9\],
 html.dark .dark\:bg-\[\#0B0F19\],
 html.dark .dark\:bg-\[\#070B14\],
 html.dark .bg-\[\#070B14\],
 html.dark .bg-\[\#050811\] {
-  background-color: #09090B;
+  background-color: var(--fg-bg);
 }
 
 /* Kart ve üst bar yüzeyleri (#111113) */
@@ -81,12 +98,12 @@ html.dark .bg-white,
 html.dark .dark\:bg-\[\#111827\],
 html.dark .dark\:bg-\[\#0F172A\],
 html.dark .bg-\[\#0B1120\] {
-  background-color: #111113;
+  background-color: var(--fg-surface);
 }
 html.dark .bg-white\/80,
 html.dark .bg-white\/90,
 html.dark .bg-white\/70 {
-  background-color: rgba(17, 17, 19, 0.92);
+  background-color: color-mix(in srgb, var(--fg-surface) 92%, transparent);
 }
 
 /* İkincil panel, tablo başlığı ve nötr gri yüzeyler (#18181B) */
@@ -97,14 +114,14 @@ html.dark .bg-slate-100,
 html.dark .bg-slate-200,
 html.dark .dark\:bg-\[\#161F30\],
 html.dark .dark\:bg-\[\#1E293B\] {
-  background-color: #18181B;
+  background-color: var(--fg-elevated);
 }
 
 /* Tablo satırı ve kart hover durumları */
 html.dark .hover\:bg-\[\#F8FAFC\]:hover,
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-100:hover {
-  background-color: #1F1F23;
+  background-color: var(--fg-hover);
 }
 
 /* Tüm teknik çerçeveler ve ayırıcı çizgiler: 1px solid rgba(255, 255, 255, 0.08) */
@@ -116,66 +133,48 @@ html.dark .border-\[\#1E293B\],
 html.dark .dark\:border-\[\#1E293B\],
 html.dark .dark\:border-\[\#2A364F\],
 html.dark .dark\:border-\[\#334155\] {
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--fg-border);
 }
 
 html.dark .divide-\[\#E2E8F0\] > :not(:last-child),
 html.dark .dark\:divide-\[\#1E293B\] > :not(:last-child) {
-  border-color: rgba(255, 255, 255, 0.07);
+  border-color: var(--fg-border);
 }
 
 /* Birincil ve ikincil metin kontrastı */
 html.dark .text-\[\#1C2434\],
 html.dark .text-slate-900,
 html.dark .text-slate-800 {
-  color: #FAFAFA;
+  color: var(--fg-text);
 }
 
 html.dark .text-\[\#64748B\],
 html.dark .text-slate-600,
 html.dark .text-slate-700,
 html.dark .text-slate-500 {
-  color: #A1A1AA;
+  color: var(--fg-secondary);
 }
 
-html.dark .text-\[\#0D9488\],
-html.dark .text-\[\#0F766E\] {
-  color: #38BDF8;
-}
-html.dark .hover\:text-\[\#0D9488\]:hover {
-  color: #38BDF8;
-}
-
-/* Koyu modda rozet/uyarı arka planları */
-html.dark .bg-teal-50,
-html.dark .bg-teal-50\/70,
-html.dark .bg-teal-50\/40,
-html.dark .bg-teal-50\/30,
-html.dark .bg-sky-50 {
-  background-color: rgba(56, 189, 248, 0.1);
-  color: #38BDF8;
-  border-color: rgba(56, 189, 248, 0.22);
-}
 html.dark .bg-emerald-50,
 html.dark .bg-emerald-50\/60,
 html.dark .bg-emerald-50\/40 {
-  background-color: rgba(16, 185, 129, 0.1);
-  color: #34D399;
-  border-color: rgba(52, 211, 153, 0.22);
+  background-color: color-mix(in srgb, var(--fg-success) 10%, var(--fg-surface));
+  color: var(--fg-success);
+  border-color: color-mix(in srgb, var(--fg-success) 22%, var(--fg-border));
 }
 html.dark .bg-amber-50,
 html.dark .bg-amber-50\/60,
 html.dark .bg-amber-50\/40 {
-  background-color: rgba(245, 158, 11, 0.1);
-  color: #FBBF24;
-  border-color: rgba(251, 191, 36, 0.22);
+  background-color: color-mix(in srgb, var(--fg-warning) 10%, var(--fg-surface));
+  color: var(--fg-warning);
+  border-color: color-mix(in srgb, var(--fg-warning) 22%, var(--fg-border));
 }
 html.dark .bg-red-50,
 html.dark .bg-rose-50,
 html.dark .bg-rose-50\/50 {
-  background-color: rgba(239, 68, 68, 0.12);
-  color: #F87171;
-  border-color: rgba(239, 68, 68, 0.25);
+  background-color: color-mix(in srgb, var(--fg-danger) 12%, var(--fg-surface));
+  color: var(--fg-danger);
+  border-color: color-mix(in srgb, var(--fg-danger) 25%, var(--fg-border));
 }
 html.dark .text-emerald-950,
 html.dark .text-emerald-900,
@@ -193,22 +192,19 @@ html.dark .text-red-700 {
 }
 
 /* React Flow (@xyflow/react) Endüstriyel Karbon Özelleştirmeleri */
-.react-flow__attribution {
-  display: none !important;
-}
 html.dark .react-flow__controls {
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  background-color: #111113 !important;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  background-color: var(--fg-surface) !important;
+  box-shadow: var(--fg-shadow-overlay) !important;
 }
 html.dark .react-flow__controls-button {
-  background-color: #111113 !important;
+  background-color: var(--fg-surface) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-  fill: #E4E4E7 !important;
-  color: #E4E4E7 !important;
+  fill: var(--fg-secondary) !important;
+  color: var(--fg-secondary) !important;
 }
 html.dark .react-flow__controls-button:hover {
-  background-color: #18181B !important;
+  background-color: var(--fg-elevated) !important;
 }
 
 /* ============================================================================
@@ -233,6 +229,15 @@ html.dark .react-flow__controls-button:hover {
   aside,
   header.sticky {
     display: none !important;
+  }
+
+  .fg-app-shell {
+    display: block;
+    height: auto;
+  }
+
+  .fg-scroll-shell {
+    overflow: visible;
   }
 
   main {

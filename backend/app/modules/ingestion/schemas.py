@@ -8,7 +8,7 @@ from __future__ import annotations
 import ipaddress
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -53,14 +53,23 @@ class ObservationIn(BaseModel):
     source: str = Field(default="zeek", min_length=1, max_length=64)
     device: DeviceInfo
     evidence: dict[str, Any] = Field(default_factory=dict)
+    event_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
-class ObservationsIngestRequest(BaseModel):
+class IngestIdentity(BaseModel):
+    capture_source: Literal["sensor", "historical", "unknown"] = "unknown"
+    input_method: Literal["zeek_watch", "pcap_spool", "archive_export"] | None = None
+    sensor_processed_at: datetime | None = None
+    batch_id: str | None = Field(default=None, min_length=1, max_length=128)
+    capture_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ObservationsIngestRequest(IngestIdentity):
     observations: list[ObservationIn] = Field(min_length=1, max_length=1000)
 
 
 class ObservationIngestStats(BaseModel):
-    discovery_run_id: uuid.UUID
+    discovery_run_id: uuid.UUID | None
     received: int
     observations_stored: int
     duplicates_skipped: int
@@ -81,6 +90,7 @@ class CommunicationIn(BaseModel):
     first_seen_at: datetime | None = None
     last_seen_at: datetime
     evidence: dict[str, Any] = Field(default_factory=dict)
+    event_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("source_ip", "destination_ip")
     @classmethod
@@ -96,7 +106,7 @@ class CommunicationIn(BaseModel):
         return val
 
 
-class CommunicationsIngestRequest(BaseModel):
+class CommunicationsIngestRequest(IngestIdentity):
     communications: list[CommunicationIn] = Field(min_length=1, max_length=2000)
 
 
@@ -105,3 +115,16 @@ class CommunicationIngestStats(BaseModel):
     communications_created: int
     communications_updated: int
     duplicates_skipped: int
+
+
+class BatchIngestRequest(IngestIdentity):
+    observations: list[ObservationIn] = Field(default_factory=list, max_length=1000)
+    communications: list[CommunicationIn] = Field(default_factory=list, max_length=2000)
+
+
+class BatchIngestStats(BaseModel):
+    observations: ObservationIngestStats | None = None
+    communications: CommunicationIngestStats | None = None
+    replayed: bool = False
+    receipt_batch_id: str | None = None
+    receipt_sensor_id: uuid.UUID | None = None

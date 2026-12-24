@@ -17,6 +17,8 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+
+from app.asset_taxonomy import DEVICE_TYPES, FORM_FACTORS
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import CRITICALITY_LEVELS, Base, CreatedAt, UUIDPk
@@ -47,6 +49,8 @@ class Asset(UUIDPk, CreatedAt, Base):
         ),
         UniqueConstraint("id", "organization_id"),
         CheckConstraint(f"asset_type IN {ASSET_TYPES}", name="asset_type_valid"),
+        CheckConstraint(f"device_type IN {tuple(DEVICE_TYPES)}", name="device_type_valid"),
+        CheckConstraint(f"form_factor IN {FORM_FACTORS}", name="form_factor_valid"),
         CheckConstraint(f"criticality IN {CRITICALITY_LEVELS}", name="criticality_valid"),
         CheckConstraint("confidence >= 0.0 AND confidence <= 1.0", name="confidence_range"),
         Index("ix_assets_site_ip", "site_id", "ip_address"),
@@ -67,6 +71,15 @@ class Asset(UUIDPk, CreatedAt, Base):
     asset_type: Mapped[str] = mapped_column(
         String(32), default="unknown_device", server_default="unknown_device"
     )
+    device_type: Mapped[str | None] = mapped_column(String(32), index=True)
+    form_factor: Mapped[str | None] = mapped_column(String(16))
+    model_family: Mapped[str | None] = mapped_column(String(200))
+    functional_role: Mapped[str | None] = mapped_column(String(200))
+    production_line: Mapped[str | None] = mapped_column(String(200))
+    process_description: Mapped[str | None] = mapped_column(String(500))
+    installation_location: Mapped[str | None] = mapped_column(String(200))
+    field_evidence: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    classification_conflicts: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     vendor: Mapped[str | None] = mapped_column(String(200))
     model: Mapped[str | None] = mapped_column(String(200))
     serial_number: Mapped[str | None] = mapped_column(String(200))
@@ -74,6 +87,7 @@ class Asset(UUIDPk, CreatedAt, Base):
     criticality: Mapped[str] = mapped_column(String(16), default="medium", server_default="medium")
     confidence: Mapped[float] = mapped_column(Float, default=0.3, server_default="0.3")
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    evidence_origin: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
@@ -128,10 +142,12 @@ class AssetObservation(UUIDPk, Base):
     asset_id: Mapped[uuid.UUID] = mapped_column(index=True)
     sensor_id: Mapped[uuid.UUID] = mapped_column(index=True)
     source: Mapped[str] = mapped_column(String(64), default="zeek", server_default="zeek")
+    provenance: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")
     evidence: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     confidence: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     dedup_hash: Mapped[str] = mapped_column(String(64))
+    source_integrity: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class AssetCommunication(UUIDPk, Base):
@@ -159,11 +175,8 @@ class AssetCommunication(UUIDPk, Base):
         ),
         UniqueConstraint(
             "site_id",
-            "source_asset_id",
-            "target_asset_id",
-            "protocol",
-            "target_port",
-            name="uq_asset_comm_flow",
+            "flow_key",
+            name="uq_asset_comm_managed_flow",
         ),
         CheckConstraint(
             f"protocol_confidence IN {PROTOCOL_CONFIDENCE_LEVELS}",
@@ -190,6 +203,9 @@ class AssetCommunication(UUIDPk, Base):
     is_baseline_approved: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
+    operational_baseline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     baseline_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provenance: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")
+    flow_key: Mapped[str | None] = mapped_column(String(64))
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

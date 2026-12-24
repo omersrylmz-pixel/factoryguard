@@ -8,14 +8,13 @@ interface ProtoStat {
   flows: number;
   conns: number;
   approved: number;
-  isHint: boolean;
 }
 
 interface Props {
   edges: CommunicationEdge[];
   protoStats: Map<string, ProtoStat>;
-  connectedSensors: number;
-  totalSensors: number;
+  sensorAvailability: string;
+  sensorNotes: string;
   canEditAssets: boolean;
   hasPrimarySensor: boolean;
   isScanningDpi: boolean;
@@ -23,7 +22,7 @@ interface Props {
   onScanDpi: () => void;
   onApproveProtocolBaseline: (proto: string) => void;
   onOpenTopology: (proto: string) => void;
-  onOpenLiveLogs: () => void;
+  onOpenFlowHistory: () => void;
 }
 
 const SPECTRUM_PROTOCOLS = [
@@ -39,8 +38,8 @@ const SPECTRUM_PROTOCOLS = [
 export function SpanTelemetryOscilloscope({
   edges,
   protoStats,
-  connectedSensors,
-  totalSensors,
+  sensorAvailability,
+  sensorNotes,
   canEditAssets,
   hasPrimarySensor,
   isScanningDpi,
@@ -48,7 +47,7 @@ export function SpanTelemetryOscilloscope({
   onScanDpi,
   onApproveProtocolBaseline,
   onOpenTopology,
-  onOpenLiveLogs,
+  onOpenFlowHistory,
 }: Props) {
   const { t } = useLang();
   const [selectedOscProto, setSelectedOscProto] = useState<string>("ALL");
@@ -75,12 +74,12 @@ export function SpanTelemetryOscilloscope({
     <Card
       className="lg:col-span-7"
       title={t(
-        "Veri Güdümlü SPAN Oturum Osiloskopu & L7 Protokol Kumandası",
-        "Data-Driven SPAN Session Oscilloscope & L7 Protocol Controller",
+        "Kayıtlı Oturum Hacmi ve Protokol Özeti",
+        "Recorded Session Volume and Protocol Summary",
       )}
       subtitle={t(
-        "Eğriler doğrudan veritabanındaki gerçek L7 oturum hacimlerinden ve baseline onay oranından çizilir (simülasyon içermez)",
-        "Waveforms are plotted directly from observed L7 session volumes and baseline approval ratios (zero synthetic curves)",
+        "Eğriler, kayıtlı akışların oturum toplamlarını ilk gözlem sırasına göre gruplar.",
+        "The chart groups recorded flow session totals by first-observation order.",
       )}
       actions={
         <div className="flex items-center gap-1.5">
@@ -93,13 +92,13 @@ export function SpanTelemetryOscilloscope({
             <Button size="sm" variant="outline" disabled={isScanningDpi} onClick={onScanDpi}>
               {isScanningDpi
                 ? t("Taranıyor…", "Scanning…")
-                : t("⚡ Örnek 7-Protokol DPI Çalıştır", "⚡ Run Sample 7-Protocol DPI")}
+                : t("Demo PCAP Analiz Et", "Analyze Demo PCAP")}
             </Button>
           )}
         </div>
       }
     >
-      <div className="rounded-md border border-white/[0.08] bg-[#09090B] p-3.5 text-white">
+      <div className="rounded-md border border-white/[0.08] bg-fg-bg p-3.5 text-white">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -107,11 +106,11 @@ export function SpanTelemetryOscilloscope({
               onClick={() => setShowCh1((v) => !v)}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-0.5 transition ${
                 showCh1
-                  ? "border-sky-500/40 bg-sky-500/10 text-sky-400"
+                  ? "border-fg-accent bg-fg-accent-soft text-fg-accent"
                   : "border-white/[0.08] bg-[#18181B] text-zinc-500"
               }`}
             >
-              <span className={`h-2 w-2 rounded-full ${showCh1 ? "bg-sky-400" : "bg-zinc-600"}`} />
+              <span className={`h-2 w-2 rounded-full ${showCh1 ? "bg-fg-accent" : "bg-zinc-600"}`} />
               CH1: {selectedOscProto} SESSIONS ({wave.totalSessions})
             </button>
             <button
@@ -126,20 +125,20 @@ export function SpanTelemetryOscilloscope({
               <span
                 className={`h-2 w-2 rounded-full ${showCh2 ? "bg-emerald-400" : "bg-zinc-600"}`}
               />
-              CH2: BASELINE APPROVED (%{wave.approvalPct})
+              {t("CH2: BASELINE ONAYI", "CH2: BASELINE APPROVAL")} ({wave.totalSessions ? t(`%${wave.approvalPct}`, `${wave.approvalPct}%`) : "—"})
             </button>
           </div>
           <span className="text-zinc-400 tabular-nums">
-            SENSORS: <strong className="text-emerald-400">{connectedSensors}/{totalSensors}</strong> ·{" "}
-            <strong className="text-sky-300">{wave.modeLabel}</strong>
+            <strong>{sensorAvailability}</strong>{sensorNotes && <> · {sensorNotes}</>} ·{" "}
+            {wave.totalSessions === 0 && <strong className="text-fg-info">{t("Kayıtlı oturum yok", "No recorded sessions")}</strong>}
           </span>
         </div>
 
         <svg viewBox="0 0 680 145" className="h-36 w-full select-none">
           <defs>
             <linearGradient id="osc-sky-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.0" />
+              <stop offset="0%" stopColor="var(--fg-accent)" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="var(--fg-accent)" stopOpacity="0.0" />
             </linearGradient>
             <linearGradient id="osc-emerald-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#10B981" stopOpacity="0.2" />
@@ -179,7 +178,7 @@ export function SpanTelemetryOscilloscope({
                 d={`${wave.ch1Path} L 680 140 L 0 140 Z`}
                 fill="url(#osc-sky-fill)"
               />
-              <path d={wave.ch1Path} fill="none" stroke="#38BDF8" strokeWidth="2.4" />
+              <path d={wave.ch1Path} fill="none" stroke="var(--fg-accent)" strokeWidth="2.4" />
             </>
           )}
 
@@ -192,8 +191,8 @@ export function SpanTelemetryOscilloscope({
               className="font-mono text-[10px] font-semibold"
             >
               {t(
-                "GÖZLEMLENEN OTURUM YOK — PCAP YÜKLEYİN VEYA SENSÖR WATCH SERVİSİNİ BAŞLATIN",
-                "0 OBSERVED SESSIONS — UPLOAD PCAP OR START SENSOR WATCH DAEMON",
+                "KAYITLI OTURUM YOK",
+                "NO RECORDED SESSIONS",
               )}
             </text>
           ) : (
@@ -211,8 +210,8 @@ export function SpanTelemetryOscilloscope({
                     cx={pt.x}
                     cy={pt.y}
                     r={active ? "6" : "4.2"}
-                    fill={active ? "#38BDF8" : "#09090B"}
-                    stroke="#38BDF8"
+                    fill={active ? "var(--fg-accent)" : "#09090B"}
+                    stroke="var(--fg-accent)"
                     strokeWidth="2"
                   />
                   <rect
@@ -221,7 +220,7 @@ export function SpanTelemetryOscilloscope({
                     width="84"
                     height="15"
                     rx="3"
-                    fill={active ? "#2563EB" : "#111113"}
+                    fill={active ? "var(--fg-accent)" : "#111113"}
                     stroke={active ? "#60A5FA" : "rgba(255,255,255,0.16)"}
                   />
                   <text
@@ -253,7 +252,7 @@ export function SpanTelemetryOscilloscope({
                 }
                 className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-left font-mono text-[10px] transition ${
                   isSelected
-                    ? "border-blue-500 bg-blue-600/20 text-white ring-1 ring-blue-500/40"
+                    ? "border-fg-accent bg-fg-accent-soft text-fg-text"
                     : isSeen
                       ? "border-emerald-500/25 bg-emerald-500/[0.07] text-zinc-200 hover:border-emerald-500/50"
                       : "border-white/[0.08] bg-[#111113] text-zinc-400 hover:border-white/[0.2]"
@@ -278,8 +277,8 @@ export function SpanTelemetryOscilloscope({
             </span>
             <span className="text-zinc-300 tabular-nums">
               {t(
-                `${selectedOscEdges.length} aktif akış · ${selectedOscUnapproved} baseline onayı bekliyor`,
-                `${selectedOscEdges.length} active flows · ${selectedOscUnapproved} pending baseline approval`,
+                `${selectedOscEdges.length} kayıtlı akış · ${selectedOscUnapproved} baseline onayı bekliyor`,
+                `${selectedOscEdges.length} recorded flows · ${selectedOscUnapproved} pending baseline approval`,
               )}
             </span>
           </div>
@@ -304,8 +303,8 @@ export function SpanTelemetryOscilloscope({
             >
               {t("Topolojide Aç →", "Open in Topology →")}
             </Button>
-            <Button size="sm" variant="secondary" onClick={onOpenLiveLogs}>
-              {t("Canlı Log Tablosu →", "Live Log Table →")}
+            <Button size="sm" variant="secondary" onClick={onOpenFlowHistory}>
+              {t("Geçmiş Akışlar →", "Historical Flows →")}
             </Button>
           </div>
         </div>

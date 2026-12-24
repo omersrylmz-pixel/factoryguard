@@ -20,6 +20,7 @@ from app.modules.organizations.router import router as org_router
 from app.modules.reports.router import router as reports_router
 from app.modules.risk_engine.router import router as risks_router
 from app.modules.sensors.router import router as sensors_router
+from app.modules.sensors.enrollment import router as sensor_enrollment_router
 from app.modules.sites.router import router as site_router
 from app.modules.vulnerabilities.router import router as vulnerabilities_router
 from app.modules.zones.router import router as zone_router
@@ -70,6 +71,7 @@ def create_app() -> FastAPI:
         site_router,
         zone_router,
         sensors_router,
+        sensor_enrollment_router,
         ingestion_router,
         assets_router,
         communications_router,

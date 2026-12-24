@@ -12,7 +12,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import DbSession, Tenant, TenantContext, client_ip, require_role
-from app.models import Asset, AssetCommunication, AssetIdentifier, AssetObservation, RiskFinding, Zone
+from app.asset_taxonomy import DEVICE_TYPES, FORM_FACTORS, INDUSTRIES, INTELLIGENCE_FIELDS
+from app.models import Asset, AssetCommunication, AssetIdentifier, AssetObservation, RiskFinding, Site, Zone
+from app.modules.assets.intelligence import (
+    apply_field_changes, asset_purdue_level, classification_hint, classification_label, confirmed_fields, intelligence_values,
+)
+from app.modules.assets.metrics import inventory_count_columns, inventory_counts
+from app.modules.ingestion.provenance import observation_scope, EvidenceScope, asset_source, flow_contributions, flow_samples
 from app.models.asset import ASSET_TYPES
 from app.models.base import CRITICALITY_LEVELS
 from app.modules.assets.schemas import (
@@ -30,16 +36,15 @@ from app.modules.assets.schemas import (
     CsvRowError,
     _validate_optional_ip,
     _validate_optional_mac,
+    validate_device_type,
+    validate_form_factor,
 )
 from app.modules.audit.service import changes, record
-from app.modules.discovery.classifier import (
-    infer_from_evidence,
-    infer_purdue_level,
-    is_external_unicast_ip,
-)
+from app.modules.discovery.classifier import is_external_unicast_ip
 from app.modules.ingestion.service import _upsert_identifier
 from app.modules.risk_engine.router import _to_risk_out
 from app.modules.risk_engine.service import evaluate_organization_risks
+from app.modules.sensors import telemetry
 from app.modules.sites.router import get_site_or_404
 
 router = APIRouter(prefix="/assets", tags=["assets"])
@@ -76,6 +81,8 @@ def collect_asset_evidence_maps(
     db: Session,
     org_id: uuid.UUID,
     asset_ids: list[uuid.UUID],
+    scope: EvidenceScope = "all",
+    observation_times: dict[tuple[uuid.UUID, str], datetime] | None = None,
 ) -> tuple[dict[uuid.UUID, list[str]], dict[uuid.UUID, uuid.UUID]]:
     """Varlıklar için doğrulanmış protokolleri (observed) ve son gözlemleyen sensör ID'sini toplar."""
     if not asset_ids:
@@ -83,6 +90,10 @@ def collect_asset_evidence_maps(
 
     proto_sets: dict[uuid.UUID, set[str]] = {}
     last_sensor: dict[uuid.UUID, tuple[datetime, uuid.UUID]] = {}
+    now = telemetry.utc_now()
+    demo_ids = set(db.scalars(select(Asset.id).where(
+        Asset.organization_id == org_id, Asset.id.in_(asset_ids), Asset.evidence_origin == "demo",
+    )))
 
     obs_rows = db.scalars(
         select(AssetObservation).where(
@@ -91,11 +102,18 @@ def collect_asset_evidence_maps(
         )
     ).all()
     for o in obs_rows:
-        for p in o.evidence.get("observed_protocols") or []:
-            if isinstance(p, str) and p and not p.endswith("?"):
-                proto_sets.setdefault(o.asset_id, set()).add(p.lower())
+        source = observation_scope(o, now)
+        if observation_times is not None:
+            key = (o.asset_id, source)
+            observation_times[key] = max(observation_times.get(key, o.observed_at), o.observed_at)
+        if source == "demo" and o.asset_id not in demo_ids:
+            continue
+        if scope == "all" or source == scope:
+            for p in o.evidence.get("observed_protocols") or []:
+                if isinstance(p, str) and p and not p.endswith("?"):
+                    proto_sets.setdefault(o.asset_id, set()).add(p.lower())
         prev = last_sensor.get(o.asset_id)
-        if prev is None or o.observed_at >= prev[0]:
+        if source == "sensor" and (prev is None or o.observed_at >= prev[0]):
             last_sensor[o.asset_id] = (o.observed_at, o.sensor_id)
 
     comm_rows = db.scalars(
@@ -107,23 +125,23 @@ def collect_asset_evidence_maps(
             ),
         )
     ).all()
+    samples = flow_samples(db, org_id, comm_rows)
+    requested = set(asset_ids)
     for c in comm_rows:
-        if (
-            c.protocol
-            and c.protocol != "unknown"
-            and not c.protocol.endswith("?")
-            and c.protocol_confidence == "observed"
-        ):
-            if c.source_asset_id in asset_ids:
-                proto_sets.setdefault(c.source_asset_id, set()).add(c.protocol.lower())
-            if c.target_asset_id in asset_ids:
-                proto_sets.setdefault(c.target_asset_id, set()).add(c.protocol.lower())
-        if c.sensor_id:
+        for sample in samples[c.id].values():
+            if sample.provenance == "sensor" and sample.last_seen_at > now:
+                continue
             for aid in (c.source_asset_id, c.target_asset_id):
-                if aid in asset_ids:
-                    prev = last_sensor.get(aid)
-                    if prev is None or c.last_seen_at >= prev[0]:
-                        last_sensor[aid] = (c.last_seen_at, c.sensor_id)
+                if aid not in requested or (sample.provenance == "demo" and aid not in demo_ids):
+                    continue
+                if observation_times is not None:
+                    key = (aid, sample.provenance)
+                    observation_times[key] = max(observation_times.get(key, sample.last_seen_at), sample.last_seen_at)
+                if (scope == "all" or sample.provenance == scope) and sample.protocol_confidence == "observed" and sample.protocol != "unknown" and not sample.protocol.endswith("?"):
+                    proto_sets.setdefault(aid, set()).add(sample.protocol.lower())
+                prev = last_sensor.get(aid)
+                if sample.provenance == "sensor" and len(sample.sensor_ids) == 1 and (prev is None or sample.last_seen_at >= prev[0]):
+                    last_sensor[aid] = (sample.last_seen_at, sample.sensor_ids[0])
 
     return (
         {aid: sorted(ps) for aid, ps in proto_sets.items()},
@@ -135,17 +153,10 @@ def _to_asset_out(
     asset: Asset,
     observed_protocols: list[str] | None = None,
     last_sensor_id: uuid.UUID | None = None,
+    scoped_last_observed_at: datetime | None = None,
 ) -> AssetOut:
     protos = sorted({p.lower() for p in (observed_protocols or []) if p and not p.endswith("?")})
-    hint = infer_from_evidence(
-        current_type=asset.asset_type,
-        is_verified=asset.is_verified,
-        vendor=asset.vendor,
-        hostname=asset.hostname,
-        observed_protocols=protos,
-        base_confidence=asset.confidence,
-        mac_address=asset.mac_address,
-    )
+    hint = classification_hint(asset, protos)
     return AssetOut(
         id=asset.id,
         organization_id=asset.organization_id,
@@ -156,10 +167,7 @@ def _to_asset_out(
         mac_address=asset.mac_address,
         hostname=asset.hostname,
         asset_type=asset.asset_type,
-        vendor=asset.vendor,
-        model=asset.model,
         serial_number=asset.serial_number,
-        firmware_version=asset.firmware_version,
         criticality=asset.criticality,
         confidence=asset.confidence,
         is_verified=asset.is_verified,
@@ -167,23 +175,21 @@ def _to_asset_out(
         first_seen_at=asset.first_seen_at,
         last_seen_at=asset.last_seen_at,
         created_at=asset.created_at,
-        classification_label=hint.classification_label,
+        classification_label=classification_label(asset, hint.classification_label),
         vendor_status_label=hint.vendor_status_label,
         observed_protocols=protos,
         last_sensor_id=last_sensor_id,
+        scoped_last_observed_at=scoped_last_observed_at,
+        evidence_origin=asset.evidence_origin,
         is_external=is_external_unicast_ip(asset.ip_address),
-        purdue_level=infer_purdue_level(
-            asset_type=asset.asset_type,
-            observed_protocols=protos,
-            ip_address=asset.ip_address,
-        ),
+        purdue_level=asset_purdue_level(asset, protos),
+        **intelligence_values(asset),
     )
 
 
-def _get_asset_or_404(db: Session, ctx: TenantContext, asset_id: uuid.UUID) -> Asset:
-    asset = db.scalar(
-        select(Asset).where(Asset.id == asset_id, Asset.organization_id == ctx.organization_id)
-    )
+def _get_asset_or_404(db: Session, ctx: TenantContext, asset_id: uuid.UUID, *, lock: bool = False) -> Asset:
+    stmt = select(Asset).where(Asset.id == asset_id, Asset.organization_id == ctx.organization_id)
+    asset = db.scalar(stmt.with_for_update() if lock else stmt)
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cihaz bulunamadı")
     return asset
@@ -198,14 +204,18 @@ def list_assets(
     ip: str | None = None,
     mac: str | None = None,
     asset_type: str | None = None,
+    device_type: str | None = None,
     vendor: str | None = None,
     criticality: str | None = None,
     is_verified: bool | None = None,
     q: str | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    scope: EvidenceScope = "all",
 ):
     stmt = select(Asset).where(Asset.organization_id == ctx.organization_id)
+    if scope != "all":
+        stmt = stmt.where(asset_source(scope))
     if site_id is not None:
         stmt = stmt.where(Asset.site_id == site_id)
     if zone_id is not None:
@@ -216,6 +226,8 @@ def list_assets(
         stmt = stmt.where(Asset.mac_address.ilike(f"%{mac.strip()}%"))
     if asset_type:
         stmt = stmt.where(Asset.asset_type == asset_type.strip().lower())
+    if device_type:
+        stmt = stmt.where(func.coalesce(Asset.device_type, Asset.asset_type) == device_type.strip().lower())
     if vendor:
         stmt = stmt.where(Asset.vendor.ilike(f"%{vendor.strip()}%"))
     if criticality:
@@ -232,15 +244,22 @@ def list_assets(
                 Asset.hostname.ilike(pat),
                 Asset.vendor.ilike(pat),
                 Asset.model.ilike(pat),
+                Asset.model_family.ilike(pat),
+                Asset.functional_role.ilike(pat),
+                Asset.production_line.ilike(pat),
             )
         )
 
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    metrics = db.execute(stmt.with_only_columns(*inventory_count_columns(Asset))).one()
     rows = db.scalars(stmt.order_by(Asset.last_seen_at.desc(), Asset.ip_address).limit(limit).offset(offset)).all()
-    proto_map, sensor_map = collect_asset_evidence_maps(db, ctx.organization_id, [a.id for a in rows])
+    observation_times: dict[tuple[uuid.UUID, str], datetime] = {}
+    proto_map, sensor_map = collect_asset_evidence_maps(
+        db, ctx.organization_id, [a.id for a in rows], scope=scope, observation_times=observation_times,
+    )
     return AssetPage(
-        items=[_to_asset_out(a, proto_map.get(a.id), sensor_map.get(a.id)) for a in rows],
-        total=total,
+        items=[_to_asset_out(a, proto_map.get(a.id), sensor_map.get(a.id), observation_times.get((a.id, scope))) for a in rows],
+        total=metrics.total,
+        counts=inventory_counts(metrics.total, metrics.verified, metrics.industrial),
     )
 
 
@@ -305,6 +324,15 @@ def bulk_verify_assets(
     return AssetBulkVerifyOut(verified_count=verified_count)
 
 
+@router.get("/taxonomy")
+def get_taxonomy(ctx: Tenant):
+    return {
+        "types": [{"id": code, **kind._asdict()} for code, kind in DEVICE_TYPES.items()],
+        "form_factors": FORM_FACTORS,
+        "industries": INDUSTRIES,
+    }
+
+
 @router.get("/{asset_id}", response_model=AssetDetailOut)
 def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
     asset = _get_asset_or_404(db, ctx, asset_id)
@@ -322,6 +350,8 @@ def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
 
     observed_protocols: set[str] = set()
     for obs in observations:
+        if obs.provenance == "demo" and asset.evidence_origin != "demo":
+            continue
         for p in obs.evidence.get("observed_protocols") or []:
             if isinstance(p, str):
                 observed_protocols.add(p)
@@ -347,6 +377,10 @@ def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
             peers_by_id[p.id] = p
 
     comm_out: list[AssetCommunicationOut] = []
+    sources = flow_contributions(db, ctx.organization_id, [c.id for c in comms])
+    detail_samples = flow_samples(db, ctx.organization_id, comms)
+    communication_sources = {flow_id: next(iter(parts)) if len(parts) == 1 else "mixed"
+                             for flow_id, parts in detail_samples.items()}
     for c in comms:
         is_out = c.source_asset_id == asset.id
         peer_id = c.target_asset_id if is_out else c.source_asset_id
@@ -360,6 +394,8 @@ def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
                 peer_name=peer.name or (peer.hostname if peer else None),
                 protocol=c.protocol,
                 protocol_confidence=c.protocol_confidence,
+                provenance=communication_sources.get(c.id, "unknown" if c.provenance in ("sensor", "mixed") else c.provenance),
+                contributions=sources.get(c.id, []),
                 sensor_id=c.sensor_id,
                 is_baseline_approved=c.is_baseline_approved,
                 source_port=c.source_port,
@@ -370,18 +406,11 @@ def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
             )
         )
 
-    proto_map, sensor_map = collect_asset_evidence_maps(db, ctx.organization_id, [asset.id])
+    observation_times: dict[tuple[uuid.UUID, str], datetime] = {}
+    proto_map, sensor_map = collect_asset_evidence_maps(db, ctx.organization_id, [asset.id], observation_times=observation_times)
     all_protos = sorted(observed_protocols | set(proto_map.get(asset.id, [])))
 
-    hint = infer_from_evidence(
-        current_type=asset.asset_type,
-        is_verified=asset.is_verified,
-        vendor=asset.vendor,
-        hostname=asset.hostname,
-        observed_protocols=all_protos,
-        base_confidence=asset.confidence,
-        mac_address=asset.mac_address,
-    )
+    hint = classification_hint(asset, all_protos)
     findings = db.scalars(
         select(RiskFinding)
         .where(
@@ -393,7 +422,9 @@ def get_asset(asset_id: uuid.UUID, db: DbSession, ctx: Tenant):
     base = _to_asset_out(asset, all_protos, sensor_map.get(asset.id))
     return AssetDetailOut(
         **base.model_dump(),
+        observation_times={scope: moment for (_, scope), moment in observation_times.items()},
         classification_reasons=hint.reasons,
+        classification_conflicts=asset.classification_conflicts or [],
         identifiers=[AssetIdentifierOut.model_validate(i) for i in identifiers],
         observations=[AssetObservationOut.model_validate(o) for o in observations],
         communications=comm_out,
@@ -409,8 +440,8 @@ def update_asset(
     db: DbSession,
     ctx: AnalystTenant,
 ):
-    asset = _get_asset_or_404(db, ctx, asset_id)
-    updates = body.model_dump(exclude_unset=True)
+    asset = _get_asset_or_404(db, ctx, asset_id, lock=True)
+    updates = body.model_dump(exclude_unset=True, exclude={"verify_fields", "unverify_fields"})
 
     if "zone_id" in updates and updates["zone_id"] is not None:
         zone = db.scalar(
@@ -426,15 +457,40 @@ def update_asset(
     for non_null_field in ("asset_type", "criticality", "is_verified", "is_active"):
         if non_null_field in updates and updates[non_null_field] is None:
             updates.pop(non_null_field)
+    if updates.get("device_type"):
+        projection = DEVICE_TYPES[updates["device_type"]].legacy_type
+        if "asset_type" in updates and updates["asset_type"] != projection:
+            raise HTTPException(422, "Ayrıntılı cihaz türü eski türle uyumlu değil")
+        updates["asset_type"] = projection
+    elif "device_type" not in updates and "asset_type" in updates and updates["asset_type"] != asset.asset_type and asset.device_type:
+        if "device_type" in confirmed_fields(asset):
+            raise HTTPException(409, "Doğrulanmış ayrıntılı türü güncellemek için device_type alanını kullanın")
+        updates["device_type"] = None
+
+    if set(body.verify_fields) & set(body.unverify_fields):
+        raise HTTPException(422, "Bir alan aynı işlemde hem doğrulanamaz hem geri alınamaz")
+    for field in INTELLIGENCE_FIELDS:
+        if updates.get(field) == "":
+            updates[field] = None
+    for field in body.verify_fields:
+        value = updates.get(field, getattr(asset, field))
+        if not value or value == "unknown_device":
+            raise HTTPException(422, f"Boş veya bilinmeyen alan doğrulanamaz: {field}")
 
     diff = changes(asset, updates)
+    now = datetime.now(UTC)
+    if set(updates).intersection(INTELLIGENCE_FIELDS) or body.verify_fields or body.unverify_fields:
+        previous_evidence = asset.field_evidence or {}
+        apply_field_changes(asset, updates, now, source="manual", actor=ctx.user.id,
+                            verify=body.verify_fields, unverify=body.unverify_fields)
+        if previous_evidence != asset.field_evidence:
+            diff["field_evidence"] = {"old": previous_evidence, "new": asset.field_evidence}
     for k, v in updates.items():
         setattr(asset, k, v)
 
     if updates.get("is_verified") is True:
         asset.confidence = 1.0
 
-    now = datetime.now(UTC)
     if "ip_address" in updates and asset.ip_address:
         _upsert_identifier(db, asset.id, "ip", asset.ip_address, now, now, asset.confidence)
     if "mac_address" in updates and asset.mac_address:
@@ -490,6 +546,7 @@ def import_assets_csv(
     zone/bolge, criticality/kritiklik, is_verified/dogrulandi
     """
     site = get_site_or_404(db, ctx, body.site_id)
+    db.execute(select(Site.id).where(Site.id == site.id).with_for_update()).scalar_one()
 
     zones_by_name = {
         z.name.lower(): z.id
@@ -501,6 +558,7 @@ def import_assets_csv(
     reader = csv.DictReader(io.StringIO(body.csv_content.lstrip("\ufeff")))
     if not reader.fieldnames:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CSV başlık satırı bulunamadı")
+    extended_csv = "device_type" in {name.strip().lower() for name in reader.fieldnames}
 
     created = 0
     updated = 0
@@ -524,6 +582,18 @@ def import_assets_csv(
 
             raw_type = (_pick_col(row, "asset_type", "cihaz_turu", "type") or "unknown_device").lower()
             asset_type = _CSV_TYPE_ALIASES.get(raw_type)
+            refined_type = _pick_col(row, "device_type")
+            if refined_type is None:
+                refined_type = {"switch": "industrial_switch", "gateway": "industrial_gateway"}.get(raw_type)
+                if raw_type in DEVICE_TYPES and raw_type not in ASSET_TYPES:
+                    refined_type = raw_type
+            if refined_type:
+                refined_type = validate_device_type(refined_type)
+                if asset_type and raw_type != "unknown_device" and asset_type != DEVICE_TYPES[refined_type].legacy_type:
+                    raise ValueError("CSV cihaz türü eski türle uyumlu değil")
+                if not asset_type and raw_type not in DEVICE_TYPES and raw_type != "gateway":
+                    raise ValueError(f"Geçersiz cihaz türü: {raw_type}")
+                asset_type = DEVICE_TYPES[refined_type].legacy_type
             if not asset_type or asset_type not in ASSET_TYPES:
                 raise ValueError(f"Geçersiz cihaz türü: {raw_type}")
 
@@ -538,13 +608,23 @@ def import_assets_csv(
                 if zone_id is None:
                     raise ValueError(f"Bölge bulunamadı: {zone_name}")
 
-            ver_raw = (_pick_col(row, "is_verified", "dogrulandi", "verified") or "true").lower()
+            raw_verified = _pick_col(row, "is_verified", "dogrulandi", "verified")
+            ver_raw = (raw_verified or ("false" if extended_csv else "true")).lower()
             is_verified = ver_raw in ("1", "true", "evet", "yes", "dogrulandi")
+            is_demo_row = (_pick_col(row, "evidence_origin") or "").lower() == "demo"
+            row_source = "demo" if is_demo_row else "csv"
 
             vendor = _pick_col(row, "vendor", "uretici")
             model = _pick_col(row, "model")
             serial = _pick_col(row, "serial_number", "seri_no", "serial")
             firmware = _pick_col(row, "firmware_version", "firmware")
+            form_factor = _pick_col(row, "form_factor")
+            entries = {
+                **{key: row[key] for key in ("model_family", "functional_role", "production_line", "process_description", "installation_location") if row.get(key)},
+                **{key: value for key, value in {"device_type": refined_type, "form_factor": form_factor,
+                     "vendor": vendor, "model": model, "firmware_version": firmware}.items() if value},
+            }
+            intelligence = AssetUpdate.model_validate(entries).model_dump(exclude_unset=True)
 
             existing = None
             if ip:
@@ -553,7 +633,7 @@ def import_assets_csv(
                         Asset.organization_id == ctx.organization_id,
                         Asset.site_id == site.id,
                         Asset.ip_address == ip,
-                    )
+                    ).with_for_update()
                 )
             if existing is None and mac:
                 existing = db.scalar(
@@ -561,9 +641,20 @@ def import_assets_csv(
                         Asset.organization_id == ctx.organization_id,
                         Asset.site_id == site.id,
                         Asset.mac_address == mac,
-                    )
+                    ).with_for_update()
                 )
 
+            type_supplied = bool(refined_type or raw_type != "unknown_device")
+            if existing is not None:
+                if is_demo_row and existing.evidence_origin != "demo":
+                    raise ValueError("Demo CSV satırı mevcut operasyonel envanteri değiştiremez")
+                if not refined_type and type_supplied and existing.device_type and asset_type != existing.asset_type:
+                    intelligence["device_type"] = None
+                conflicts = {key for key in confirmed_fields(existing) if key in intelligence and intelligence[key] != getattr(existing, key)}
+                if conflicts:
+                    raise ValueError(f"CSV doğrulanmış alanı değiştiremez: {', '.join(sorted(conflicts))}")
+                if extended_csv and raw_verified is None:
+                    is_verified = existing.is_verified
             conf = 1.0 if is_verified else 0.75
             if existing is None:
                 asset = Asset(
@@ -575,21 +666,29 @@ def import_assets_csv(
                     mac_address=mac,
                     hostname=hostname,
                     asset_type=asset_type,
-                    vendor=vendor,
-                    model=model,
+                    evidence_origin="demo" if is_demo_row else "unknown",
                     serial_number=serial,
-                    firmware_version=firmware,
                     criticality=crit,
                     confidence=conf,
                     is_verified=is_verified,
                     first_seen_at=now,
                     last_seen_at=now,
                 )
+                apply_field_changes(asset, intelligence, now, source=row_source, actor=ctx.user.id)
+                for key, value in intelligence.items():
+                    setattr(asset, key, value)
                 db.add(asset)
                 db.flush()
                 created += 1
             else:
                 asset = existing
+                original_evidence = asset.field_evidence or {}
+                diff = changes(asset, intelligence | ({"asset_type": asset_type} if type_supplied else {}))
+                apply_field_changes(asset, intelligence, now, source=row_source, actor=ctx.user.id)
+                if original_evidence != asset.field_evidence:
+                    diff["field_evidence"] = {"old": original_evidence, "new": asset.field_evidence}
+                for key, value in intelligence.items():
+                    setattr(asset, key, value)
                 for attr, val in (
                     ("name", name),
                     ("ip_address", ip),
@@ -603,12 +702,16 @@ def import_assets_csv(
                 ):
                     if val is not None:
                         setattr(asset, attr, val)
-                if raw_type != "unknown_device":
+                if type_supplied:
                     asset.asset_type = asset_type
                 asset.criticality = crit
                 asset.is_verified = is_verified
                 asset.confidence = max(asset.confidence, conf)
                 db.flush()
+                if diff:
+                    record(db, "asset.import_update", user_id=ctx.user.id, organization_id=ctx.organization_id,
+                           target_type="asset", target_id=asset.id, metadata={"row": idx, "changes": diff},
+                           ip_address=client_ip(request))
                 updated += 1
 
             _upsert_identifier(db, asset.id, "ip", ip, now, now, conf)

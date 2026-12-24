@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.models import AssetObservation, AuditLog, Organization
+from app.modules.risk_engine.lifecycle import LIFECYCLE_PREFIX, MANUAL_ACTION
 from app.modules.risk_engine.service import evaluate_organization_risks
 
 log = logging.getLogger(__name__)
@@ -39,6 +40,8 @@ def run_organization_maintenance(
         delete(AuditLog).where(
             AuditLog.organization_id == organization_id,
             AuditLog.created_at < cutoff,
+            ~AuditLog.action.startswith(LIFECYCLE_PREFIX),
+            AuditLog.action.not_in((MANUAL_ACTION, "risk.bulk_status", "catalog.integrity.annotate", "catalog.integrity.rollback")),
         )
     )
     audit_logs_purged = int(audit_del.rowcount or 0)

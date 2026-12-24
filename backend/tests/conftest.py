@@ -7,6 +7,8 @@ böylece migration'lar da her test çalıştırmasında doğrulanır.
 from __future__ import annotations
 
 import os
+import json
+import hashlib
 
 os.environ.setdefault(
     "FG_DATABASE_URL", "postgresql+psycopg://factoryguard:dev-only-change-me@127.0.0.1:5432/factoryguard_test"
@@ -115,3 +117,10 @@ def login(client):
         return h
 
     return _login
+
+
+def live_payload(payload):
+    """An explicitly profiled Zeek-watch bundle for tests that require operational data."""
+    batch_id = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    return {"capture_source": "sensor", "input_method": "zeek_watch", "capture_id": "isolated-zeek-test",
+            "batch_id": batch_id, **payload}

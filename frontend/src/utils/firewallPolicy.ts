@@ -2,6 +2,14 @@ import type { CommunicationEdge } from "../types/api";
 
 export type FirewallVendor = "fortigate" | "paloalto" | "cisco" | "nftables";
 
+export function hasPolicyEvidence(edge: CommunicationEdge) {
+  const ipv4 = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/;
+  return edge.is_baseline_approved === true && edge.provenance === "sensor" && edge.transport === "tcp"
+    && edge.protocol_confidence === "observed" && edge.protocol !== "unknown" && /^[a-z0-9_.-]+$/i.test(edge.protocol)
+    && edge.target_port != null && Number.isInteger(edge.target_port) && edge.target_port > 0 && edge.target_port <= 65535
+    && ipv4.test(edge.source_ip ?? "") && ipv4.test(edge.target_ip ?? "");
+}
+
 /**
  * IEC 62443 Zone & Conduit güvenlik duvarı kuralları üreticisi.
  *
@@ -15,7 +23,7 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
     return "# BLOCKED: No communication flows observed yet.";
   }
 
-  const approved = edges.filter((e) => e.is_baseline_approved);
+  const approved = edges.filter((e) => e.is_baseline_approved === true);
   if (approved.length === 0) {
     return [
       "# BLOCKED (ZERO-TRUST SAFETY LOCK): 0 baseline-approved communication flows.",
@@ -25,7 +33,8 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
     ].join("\n");
   }
 
-  const targetEdges = approved;
+  const targetEdges = approved.filter(hasPolicyEvidence);
+  if (targetEdges.length === 0) return "# BLOCKED: No explicitly approved sensor flows with sufficient policy evidence.";
 
   if (vendor === "fortigate") {
     const lines = [
@@ -34,19 +43,19 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
     ];
     targetEdges.forEach((e, idx) => {
       const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-      const port = e.target_port ?? 502;
+      const port = e.target_port;
       lines.push(
         `    edit ${100 + idx}`,
         `        set name "OT_CONDUIT_${proto}_${port}_${idx + 1}"`,
         `        set srcintf "ot-zone-src"`,
         `        set dstintf "ot-zone-dst"`,
-        `        set srcaddr "${e.source_ip ?? e.source_label}"`,
-        `        set dstaddr "${e.target_ip ?? e.target_label}"`,
+        `        set srcaddr "${e.source_ip}"`,
+        `        set dstaddr "${e.target_ip}"`,
         `        set action accept`,
         `        set schedule "always"`,
         `        set service "${proto}_TCP_${port}"`,
         `        set logtraffic all`,
-        `        set comments "Baseline flow: ${e.source_label} -> ${e.target_label} (${proto}:${port})"`,
+        `        set comments "Baseline flow: ${e.source_ip} -> ${e.target_ip} (${proto}:${port})"`,
         `    next`,
       );
     });
@@ -71,11 +80,11 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
     ];
     targetEdges.forEach((e, idx) => {
       const proto = e.protocol.replace(/\?+$/, "").toLowerCase();
-      const port = e.target_port ?? 502;
+      const port = e.target_port;
       const ruleName = `OT-CONDUIT-${idx + 1}-${proto.toUpperCase()}`;
       lines.push(
         `set rulebase security rules ${ruleName} from OT-L2-SUPERVISORY to OT-L1-CONTROL`,
-        `set rulebase security rules ${ruleName} source ${e.source_ip ?? "any"} destination ${e.target_ip ?? "any"}`,
+        `set rulebase security rules ${ruleName} source ${e.source_ip} destination ${e.target_ip}`,
         `set rulebase security rules ${ruleName} application ${proto} service service-tcp-${port} action allow log-end yes`,
       );
     });
@@ -92,12 +101,10 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
     ];
     targetEdges.forEach((e) => {
       const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-      const port = e.target_port ?? 502;
-      const src = e.source_ip ? `host ${e.source_ip}` : "any";
-      const dst = e.target_ip ? `host ${e.target_ip}` : "any";
+      const port = e.target_port;
       lines.push(
-        ` remark Allow ${proto} from ${e.source_label} to ${e.target_label}`,
-        ` permit tcp ${src} ${dst} eq ${port}`,
+        ` remark Allow ${proto} from ${e.source_ip} to ${e.target_ip}`,
+        ` permit tcp host ${e.source_ip} host ${e.target_ip} eq ${port}`,
       );
     });
     lines.push(" remark Block all unapproved cross-zone OT traffic", " deny ip any any log");
@@ -113,11 +120,9 @@ export function buildFirewallRules(edges: CommunicationEdge[], vendor: FirewallV
   ];
   targetEdges.forEach((e) => {
     const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-    const port = e.target_port ?? 502;
-    const src = e.source_ip ?? "0.0.0.0/0";
-    const dst = e.target_ip ?? "0.0.0.0/0";
+    const port = e.target_port;
     lines.push(
-      `    ip saddr ${src} ip daddr ${dst} tcp dport ${port} accept comment "${proto}: ${e.source_label} -> ${e.target_label}"`,
+      `    ip saddr ${e.source_ip} ip daddr ${e.target_ip} tcp dport ${port} accept comment "${proto}: ${e.source_ip} -> ${e.target_ip}"`,
     );
   });
   lines.push(

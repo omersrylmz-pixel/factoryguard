@@ -95,6 +95,10 @@ export function LangProvider({ children }: { children: ReactNode }) {
     applyThemeClass(theme);
   }, [theme]);
 
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
   const setLang = useCallback((l: Lang) => {
     currentLang = l;
     try {
@@ -102,7 +106,6 @@ export function LangProvider({ children }: { children: ReactNode }) {
     } catch {
       /* yoksay */
     }
-    document.documentElement.lang = l;
     setLangState(l);
   }, []);
 
