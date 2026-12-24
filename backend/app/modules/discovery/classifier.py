@@ -174,12 +174,13 @@ class ClassificationHint:
 def infer_from_evidence(
     *,
     current_type: str,
-    is_verified: bool,
+    type_verified: bool,
     vendor: str | None,
     hostname: str | None,
     observed_protocols: list[str],
     base_confidence: float,
     mac_address: str | None = None,
+    vendor_verified: bool = False,
 ) -> ClassificationHint:
     """Mevcut kanıtlara göre cihazın sınıflandırma etiketini ve güven seviyesini hesaplar."""
     reasons: list[str] = []
@@ -190,13 +191,13 @@ def infer_from_evidence(
         reasons.append(f"Gözlemlenen endüstriyel protokol: {', '.join(ot_protos)}")
 
     oui_hint = lookup_mac_oui_vendor(mac_address)
-    if oui_hint and not is_verified:
+    if oui_hint and not vendor_verified:
         reasons.append(f"Pasif MAC OUI donanım ipucu: {oui_hint} (Doğrulanmadı)")
 
     inferred_type = current_type
     confidence = base_confidence
 
-    if not is_verified and current_type == "unknown_device" and hostname:
+    if not type_verified and current_type == "unknown_device" and hostname:
         for pattern, candidate in _HOSTNAME_RULES:
             if pattern.search(hostname):
                 inferred_type = candidate
@@ -205,10 +206,10 @@ def infer_from_evidence(
                 break
 
     # Kullanıcı tarafından doğrulandıysa kesin etiket göster
-    if is_verified:
+    if type_verified:
         label = f"{ASSET_TYPE_TR.get(inferred_type, 'Cihaz')} (Doğrulandı)"
         confidence = 1.0
-        reasons.append("Kullanıcı tarafından manuel olarak doğrulandı")
+        reasons.append("Cihaz türü alan bazında teyit edildi")
     elif inferred_type != "unknown_device":
         label = f"Muhtemel {ASSET_TYPE_TR.get(inferred_type, inferred_type)} (Doğrulanmadı)"
     elif ot_protos:
@@ -217,9 +218,9 @@ def infer_from_evidence(
     else:
         label = "Bilinmeyen cihaz"
 
-    if vendor and is_verified:
+    if vendor and vendor_verified:
         vendor_label = vendor
-    elif vendor and not is_verified:
+    elif vendor:
         vendor_label = f"{vendor} (Doğrulanmadı)"
     else:
         vendor_label = "Üretici bilgisi doğrulanmadı"

@@ -158,11 +158,23 @@ def _tcp(src_ip: str, dst_ip: str, sport: int, dport: int, payload: bytes = b"",
 
 
 def test_pcap_packets_aggregated_into_flows_not_counted_as_connections():
-    """Gerçek PCAP: 118 paket paket sayısı olarak değil, akış sayısı olarak raporlanmalı."""
+    """Sentetik PCAP paketleri akış olarak gruplanmalı.
+
+    CI ortamları harici/lisansı belirsiz PCAP dosyalarını checkout etmez. Bu
+    fixture aynı davranışları küçük, deterministik bir Ethernet kaydıyla
+    doğrular ve repo kökünün çalışma dizinine bağlı kalmaz.
+    """
     from sensor.parsers.pcap_binary import parse_pcap_bytes
 
-    pcap = Path(__file__).resolve().parents[2] / "sample-data" / "pcap" / "MODBUS-TestDataPart1.pcap"
-    parsed = parse_pcap_bytes(pcap.read_bytes(), "s")
+    modbus_read = bytes.fromhex("000100000006010300010001")
+    packets = [
+        _tcp("10.0.0.3", "10.0.0.9", 40001, 502, modbus_read),
+        _tcp("10.0.0.3", "10.0.0.9", 40001, 502, modbus_read),
+        _tcp("10.0.0.8", "10.0.0.9", 40002, 502, modbus_read),
+        _tcp("10.0.0.57", "10.0.0.9", 40003, 502, modbus_read),
+        _tcp("10.0.0.9", "10.0.0.3", 502, 40001, modbus_read),
+    ]
+    parsed = parse_pcap_bytes(_pcap_file(packets), "s")
     total = sum(c["connection_count"] for c in parsed["communications"])
     assert parsed["packets_parsed"] > total
     assert total == parsed["flows_parsed"]

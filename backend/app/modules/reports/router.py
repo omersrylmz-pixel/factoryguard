@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -17,10 +18,10 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
+from app.asset_taxonomy import DEVICE_TYPES, CONTEXT_FIELDS
 from app.core.deps import DbSession, Tenant, client_ip
 from app.models import (
     Asset,
-    AssetCommunication,
     AuditLog,
     Organization,
     RiskFinding,
@@ -29,10 +30,14 @@ from app.models import (
     Zone,
 )
 from app.modules.assets.router import collect_asset_evidence_maps
+from app.modules.assets.intelligence import classification_hint, classification_label, field_evidence, device_category
+from app.modules.assets.metrics import InventoryCounts, inventory_count_columns, inventory_counts
+from app.modules.communications.router import list_communications
+from app.modules.ingestion.provenance import EvidenceScope, OPEN_FINDING_STATUSES, asset_source, finding_scope, finding_source, operational_inventory
 from app.modules.audit.service import record
-from app.modules.discovery.classifier import infer_from_evidence
 from app.modules.reports.pdf_writer import build_pdf_document
-from app.modules.sensors.router import compute_connectivity
+from app.modules.sensors.telemetry import compute_connectivity, observation_is_fresh, utc_now
+from app.modules.vulnerabilities.integrity import current_finding_evidence, evidence_status
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -64,12 +69,10 @@ _TYPE_LABEL_TR = {
 }
 
 
-class AssetSummaryStats(BaseModel):
-    total: int
-    verified: int
-    unverified: int
+class AssetSummaryStats(InventoryCounts):
     by_criticality: dict[str, int]
     by_type: dict[str, int]
+    by_device_type: dict[str, int]
 
 
 class RiskSummaryStats(BaseModel):
@@ -100,20 +103,21 @@ class Iec62443RequirementOut(BaseModel):
     code: str
     title_tr: str
     title_en: str
-    score: int
+    score: int | None
     formula: str
     evidence_tr: str
     evidence_en: str
 
 
 class Iec62443ReadinessOut(BaseModel):
-    overall_readiness_pct: int
+    overall_readiness_pct: int | None
     disclaimer_tr: str
     disclaimer_en: str
     requirements: list[Iec62443RequirementOut]
 
 
 class ReportSummaryResponse(BaseModel):
+    scope: EvidenceScope = "all"
     generated_at: datetime
     organization_id: uuid.UUID
     organization_name: str
@@ -145,6 +149,7 @@ def get_report_summary(
     db: DbSession,
     ctx: Tenant,
     site_id: uuid.UUID | None = None,
+    scope: EvidenceScope = "all",
 ) -> ReportSummaryResponse:
     org_id = ctx.organization_id
     site_name: str | None = None
@@ -153,19 +158,25 @@ def get_report_summary(
         if site:
             site_name = site.name
 
-    asset_stmt = select(Asset).where(Asset.organization_id == org_id)
+    asset_stmt = select(Asset.asset_type, Asset.device_type, Asset.criticality, *inventory_count_columns(Asset)).where(
+        Asset.organization_id == org_id,
+    ).group_by(Asset.asset_type, Asset.device_type, Asset.criticality)
+    if scope != "all":
+        asset_stmt = asset_stmt.where(asset_source(scope))
     if site_id is not None:
         asset_stmt = asset_stmt.where(Asset.site_id == site_id)
-    assets = list(db.scalars(asset_stmt).all())
-
     by_crit: dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0}
     by_type: dict[str, int] = {}
-    verified = 0
-    for a in assets:
-        if a.is_verified:
-            verified += 1
-        by_crit[a.criticality] = by_crit.get(a.criticality, 0) + 1
-        by_type[a.asset_type] = by_type.get(a.asset_type, 0) + 1
+    by_device_type: dict[str, int] = {}
+    total_assets = verified = industrial = 0
+    for row in db.execute(asset_stmt):
+        total_assets += row.total
+        verified += row.verified
+        industrial += row.industrial
+        by_crit[row.criticality] = by_crit.get(row.criticality, 0) + row.total
+        by_type[row.asset_type] = by_type.get(row.asset_type, 0) + row.total
+        refined_type = row.device_type or row.asset_type
+        by_device_type[refined_type] = by_device_type.get(refined_type, 0) + row.total
 
     risk_stmt = (
         select(RiskFinding)
@@ -174,6 +185,10 @@ def get_report_summary(
     )
     if site_id is not None:
         risk_stmt = risk_stmt.where(Asset.site_id == site_id)
+    if scope != "all":
+        risk_stmt = risk_stmt.where(finding_source() == scope)
+    if scope == "sensor":
+        risk_stmt = risk_stmt.where(operational_inventory())
     risks = list(db.scalars(risk_stmt).all())
 
     by_sev: dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0}
@@ -187,35 +202,34 @@ def get_report_summary(
     by_rule: dict[str, int] = {}
     open_scores: list[int] = []
     max_score = 0
+    open_risks = []
+    summary_total = 0
     for r in risks:
+        if evidence_status(r) != "current":
+            continue
+        summary_total += 1
         by_status[r.status] = by_status.get(r.status, 0) + 1
         by_rule[r.rule_key] = by_rule.get(r.rule_key, 0) + 1
-        if r.status in ("open", "investigating"):
+        if r.status in OPEN_FINDING_STATUSES:
+            open_risks.append(r)
             by_sev[r.severity] = by_sev.get(r.severity, 0) + 1
             open_scores.append(r.score)
             if r.score > max_score:
                 max_score = r.score
 
-    comm_stmt = select(AssetCommunication).where(AssetCommunication.organization_id == org_id)
-    if site_id is not None:
-        comm_stmt = comm_stmt.where(AssetCommunication.site_id == site_id)
-    comms = list(db.scalars(comm_stmt).all())
-
-    asset_zone_map = {a.id: a.zone_id for a in assets}
     cross_zone_flows = 0
     approved_flows = 0
     cleartext_admin_flows = 0
+    total_flows = 0
     protocols: dict[str, int] = {}
-    for c in comms:
-        protocols[c.protocol] = protocols.get(c.protocol, 0) + 1
-        if c.is_baseline_approved:
+    for flow in list_communications(db, ctx, site_id=site_id, scope=scope):
+        total_flows += 1
+        protocols[flow.protocol] = protocols.get(flow.protocol, 0) + 1
+        if flow.is_baseline_approved:
             approved_flows += 1
-        proto_clean = (c.protocol or "").lower().rstrip("?")
-        if c.target_port in (21, 23, 69, 80) or proto_clean in ("telnet", "ftp", "tftp", "http"):
+        if flow.protocol_confidence == "observed" and flow.protocol.lower() in ("telnet", "ftp", "tftp", "http"):
             cleartext_admin_flows += 1
-        sz = asset_zone_map.get(c.source_asset_id)
-        tz = asset_zone_map.get(c.target_asset_id)
-        if sz is not None and tz is not None and sz != tz:
+        if flow.cross_zone:
             cross_zone_flows += 1
 
     sensor_stmt = select(Sensor).where(Sensor.organization_id == org_id)
@@ -223,7 +237,7 @@ def get_report_summary(
         sensor_stmt = sensor_stmt.where(Sensor.site_id == site_id)
     sensors = list(db.scalars(sensor_stmt).all())
     s_active = s_offline = s_revoked = 0
-    now = datetime.now(UTC)
+    now = utc_now()
     for s in sensors:
         conn_status, _ = compute_connectivity(s, now=now)
         if conn_status == "active":
@@ -238,26 +252,22 @@ def get_report_summary(
         or 0
     )
 
-    total_assets = len(assets)
-    total_flows = len(comms)
-    open_risks = [r for r in risks if r.status in ("open", "investigating")]
     remote_assets = len({r.asset_id for r in open_risks if r.rule_key == "UNAPPROVED_REMOTE_PATH"})
     vuln_assets = len({r.asset_id for r in open_risks if r.rule_key == "KNOWN_VULNERABILITY"})
     stale_assets = len({r.asset_id for r in open_risks if r.rule_key == "ASSET_NOT_SEEN"})
 
-    fr1_score = round((verified / total_assets) * 100) if total_assets > 0 else 0
-    fr2_score = round(((total_assets - remote_assets) / total_assets) * 100) if total_assets > 0 else 0
-    fr3_score = round(((total_assets - vuln_assets) / total_assets) * 100) if total_assets > 0 else 0
+    fr1_score = round((verified / total_assets) * 100) if total_assets else None
+    fr2_score = round(((total_assets - remote_assets) / total_assets) * 100) if total_assets else None
+    fr3_score = round(((total_assets - vuln_assets) / total_assets) * 100) if total_assets else None
     fr4_score = (
         round(((total_flows - cleartext_admin_flows) / total_flows) * 100)
         if total_flows > 0
-        else (100 if total_assets > 0 else 0)
+        else None
     )
-    fr5_score = round((approved_flows / total_flows) * 100) if total_flows > 0 else 0
+    fr5_score = round((approved_flows / total_flows) * 100) if total_flows else None
     non_revoked_sensors = max(0, len(sensors) - s_revoked)
-    sensor_ratio = (s_active / non_revoked_sensors) if non_revoked_sensors > 0 else 0.0
-    fr6_score = round((sensor_ratio * 0.6 + (1.0 if audit_count > 0 else 0.0) * 0.4) * 100)
-    fr7_score = round(((total_assets - stale_assets) / total_assets) * 100) if total_assets > 0 else 0
+    fr6_score = round((s_active / non_revoked_sensors * 0.6 + 0.4 * bool(audit_count)) * 100) if non_revoked_sensors else None
+    fr7_score = round(((total_assets - stale_assets) / total_assets) * 100) if total_assets else None
 
     fr_list = [
         Iec62443RequirementOut(
@@ -275,8 +285,8 @@ def get_report_summary(
             title_en="Use & Remote Access Control",
             score=fr2_score,
             formula="round((total_assets - remote_exposed_assets) / total_assets * 100)",
-            evidence_tr=f"Onaysız uzak erişim bulgulu cihaz: {remote_assets}/{total_assets}",
-            evidence_en=f"Assets with unapproved remote access: {remote_assets}/{total_assets}",
+            evidence_tr=f"Genel IP veya uzak yönetim portu göstergesi olan cihaz: {remote_assets}/{total_assets}",
+            evidence_en=f"Assets with public IP or remote management port indicators: {remote_assets}/{total_assets}",
         ),
         Iec62443RequirementOut(
             code="FR 3 · SI",
@@ -293,8 +303,8 @@ def get_report_summary(
             title_en="Data Confidentiality & Cleartext Elimination",
             score=fr4_score,
             formula="round((total_flows - cleartext_admin_flows) / total_flows * 100)",
-            evidence_tr=f"Şifresiz yönetim akışı (Telnet/FTP/HTTP/TFTP): {cleartext_admin_flows}/{total_flows}",
-            evidence_en=f"Cleartext admin flows (Telnet/FTP/HTTP/TFTP): {cleartext_admin_flows}/{total_flows}",
+            evidence_tr=f"Düz metinle ilişkilendirilen protokolün gözlendiği akış: {cleartext_admin_flows}/{total_flows}",
+            evidence_en=f"Flows with an observed protocol associated with cleartext: {cleartext_admin_flows}/{total_flows}",
         ),
         Iec62443RequirementOut(
             code="FR 5 · RDF",
@@ -320,27 +330,32 @@ def get_report_summary(
             title_en="Resource Availability & Asset Continuity",
             score=fr7_score,
             formula="round((total_assets - stale_assets) / total_assets * 100)",
-            evidence_tr=f"Uzun süredir görülmeyen (stale) cihaz: {stale_assets}/{total_assets}",
-            evidence_en=f"Stale/offline OT assets: {stale_assets}/{total_assets}",
+            evidence_tr=f"Pasif sensör gözlem aralığı bulgulu cihaz: {stale_assets}/{total_assets}",
+            evidence_en=f"Assets with a passive sensor observation gap finding: {stale_assets}/{total_assets}",
         ),
     ]
-    overall_readiness = round(sum(item.score for item in fr_list) / len(fr_list))
+    if scope != "sensor" or not any(sensor.status != "revoked" and sensor.last_operational_observation_at
+                                    and observation_is_fresh(sensor.last_operational_observation_at, now) for sensor in sensors):
+        for requirement in fr_list:
+            requirement.score = None
+    scores = [item.score for item in fr_list if item.score is not None]
+    overall_readiness = round(sum(scores) / len(scores)) if len(scores) == len(fr_list) else None
 
     return ReportSummaryResponse(
+        scope=scope,
         generated_at=now,
         organization_id=org_id,
         organization_name=_org_name(db, org_id),
         site_id=site_id,
         site_name=site_name,
         assets=AssetSummaryStats(
-            total=len(assets),
-            verified=verified,
-            unverified=len(assets) - verified,
+            **inventory_counts(total_assets, verified, industrial).model_dump(),
             by_criticality=by_crit,
             by_type=by_type,
+            by_device_type=by_device_type,
         ),
         risks=RiskSummaryStats(
-            total=len(risks),
+            total=summary_total,
             open_total=len(open_scores),
             max_score=max_score,
             avg_open_score=round(sum(open_scores) / len(open_scores), 1) if open_scores else 0.0,
@@ -349,7 +364,7 @@ def get_report_summary(
             by_rule=by_rule,
         ),
         communications=CommunicationSummaryStats(
-            total_flows=len(comms),
+            total_flows=total_flows,
             approved_flows=approved_flows,
             cross_zone_flows=cross_zone_flows,
             protocols=protocols,
@@ -362,8 +377,8 @@ def get_report_summary(
         ),
         iec62443=Iec62443ReadinessOut(
             overall_readiness_pct=overall_readiness,
-            disclaimer_tr="Pasif ağ gözlemine dayalı teknik hazırlık göstergesidir; resmî IEC 62443 sertifikasyon denetimi yerine geçmez.",
-            disclaimer_en="Passive network telemetry readiness indicator; does not constitute formal IEC 62443 certification.",
+            disclaimer_tr="Hazırlık puanları güncel operasyonel sensör kapsamı gerektirir. Bu pasif göstergeler resmî IEC 62443 sertifikasyonu değildir.",
+            disclaimer_en="Readiness scores require fresh operational sensor evidence. These passive indicators do not establish formal IEC 62443 certification.",
             requirements=fr_list,
         ),
     )
@@ -379,9 +394,14 @@ def export_inventory_report(
     zone_id: uuid.UUID | None = None,
     criticality: str | None = None,
     is_verified: bool | None = None,
+    device_type: str | None = None,
+    include_intelligence: bool = False,
+    scope: EvidenceScope = "all",
 ) -> Response:
     org_id = ctx.organization_id
     stmt = select(Asset).where(Asset.organization_id == org_id)
+    if scope != "all":
+        stmt = stmt.where(asset_source(scope))
     if site_id is not None:
         stmt = stmt.where(Asset.site_id == site_id)
     if zone_id is not None:
@@ -390,6 +410,8 @@ def export_inventory_report(
         stmt = stmt.where(Asset.criticality == criticality)
     if is_verified is not None:
         stmt = stmt.where(Asset.is_verified == is_verified)
+    if device_type:
+        stmt = stmt.where(func.coalesce(Asset.device_type, Asset.asset_type) == device_type.strip().lower())
     stmt = stmt.order_by(Asset.last_seen_at.desc(), Asset.created_at.desc())
     assets = list(db.scalars(stmt).all())
 
@@ -447,19 +469,13 @@ def export_inventory_report(
                 "observed_protocols",
                 "first_seen_at",
                 "last_seen_at",
-            ]
+            ] + (["device_type", "device_category", "form_factor", "model_family", *CONTEXT_FIELDS,
+                  "device_type_source", "device_type_status", "evidence_origin", "zone"] if include_intelligence else [])
         )
         for a in assets:
             protos = proto_map.get(a.id, [])
-            hint = infer_from_evidence(
-                current_type=a.asset_type,
-                is_verified=a.is_verified,
-                vendor=a.vendor,
-                hostname=a.hostname,
-                observed_protocols=protos,
-                base_confidence=a.confidence,
-                mac_address=a.mac_address,
-            )
+            hint = classification_hint(a, protos)
+            evidence = field_evidence(a).get("device_type", {}) if include_intelligence else {}
             writer.writerow(
                 [
                     a.ip_address or "",
@@ -467,7 +483,7 @@ def export_inventory_report(
                     a.hostname or "",
                     a.name or "",
                     a.asset_type,
-                    hint.classification_label,
+                    classification_label(a, hint.classification_label),
                     a.vendor or "",
                     hint.vendor_status_label,
                     a.model or "",
@@ -481,7 +497,10 @@ def export_inventory_report(
                     ",".join(protos),
                     a.first_seen_at.isoformat(),
                     a.last_seen_at.isoformat(),
-                ]
+                ] + ([a.device_type or "", device_category(a) or "", a.form_factor or "", a.model_family or "",
+                      *(getattr(a, field) or "" for field in CONTEXT_FIELDS), evidence.get("source", ""),
+                      evidence.get("status", ""), a.evidence_origin, zones_map.get(a.zone_id, "")]
+                     if include_intelligence else [])
             )
         return Response(
             content=buf.getvalue().encode("utf-8"),
@@ -506,23 +525,17 @@ def export_inventory_report(
     asset_rows: list[str] = []
     for idx, a in enumerate(assets, start=1):
         protos = proto_map.get(a.id, [])
-        hint = infer_from_evidence(
-            current_type=a.asset_type,
-            is_verified=a.is_verified,
-            vendor=a.vendor,
-            hostname=a.hostname,
-            observed_protocols=protos,
-            base_confidence=a.confidence,
-        )
+        hint = classification_hint(a, protos)
+        type_name = DEVICE_TYPES[a.device_type].tr if a.device_type else _TYPE_LABEL_TR.get(a.asset_type, a.asset_type)
         site_label = sites_map.get(a.site_id, "-")
         zone_label = zones_map.get(a.zone_id, "Bolgesiz") if a.zone_id else "Bolgesiz"
         vendor_display = a.vendor if a.vendor else hint.vendor_status_label
         asset_rows.append(
             f"[{idx}] {a.name or a.hostname or a.ip_address or 'Isimsiz Cihaz'} "
-            f"({ _TYPE_LABEL_TR.get(a.asset_type, a.asset_type) })\n"
+            f"({type_name})\n"
             f"    IP: {a.ip_address or '-'} | MAC: {a.mac_address or '-'} | Hostname: {a.hostname or '-'}\n"
-            f"    Siniflandirma: {hint.classification_label} | Guven: %{int(round(a.confidence * 100))} "
-            f"| Durum: {'Dogrulandi' if a.is_verified else 'Dogrulanmadi'}\n"
+            f"    Siniflandirma: {classification_label(a, hint.classification_label)} "
+            f"| Envanter: {'Dogrulandi' if a.is_verified else 'Dogrulanmadi'}\n"
             f"    Uretici / Model / FW: {vendor_display} / {a.model or '-'} / {a.firmware_version or '-'}\n"
             f"    Fabrika / Bolge: {site_label} / {zone_label} | Kritiklik: {_CRIT_LABEL_TR.get(a.criticality, a.criticality)}\n"
             f"    Gozlenen Protokoller: {', '.join(protos) if protos else '-'}"
@@ -553,6 +566,7 @@ def export_risks_report(
     status: str | None = None,
     severity: str | None = None,
     rule_key: str | None = None,
+    scope: EvidenceScope = "all",
 ) -> Response:
     org_id = ctx.organization_id
     stmt = (
@@ -563,7 +577,13 @@ def export_risks_report(
     if site_id is not None:
         stmt = stmt.where(Asset.site_id == site_id)
     if status:
-        stmt = stmt.where(RiskFinding.status == status)
+        stmt = stmt.where(RiskFinding.status.in_(OPEN_FINDING_STATUSES) if status == "active" else RiskFinding.status == status)
+        if status in (*OPEN_FINDING_STATUSES, "active"):
+            stmt = stmt.where(current_finding_evidence())
+    if scope != "all":
+        stmt = stmt.where(finding_source() == scope)
+    if scope == "sensor":
+        stmt = stmt.where(operational_inventory())
     if severity:
         stmt = stmt.where(RiskFinding.severity == severity)
     if rule_key:
@@ -622,6 +642,11 @@ def export_risks_report(
                 "recommendation",
                 "first_seen_at",
                 "last_seen_at",
+                "evidence_status",
+                "observation_scope",
+                "scoring_model_version",
+                "evaluated_at",
+                "score_contributions",
             ]
         )
         for f in findings:
@@ -643,6 +668,11 @@ def export_risks_report(
                     f.recommendation,
                     f.first_seen_at.isoformat(),
                     f.last_seen_at.isoformat(),
+                    evidence_status(f),
+                    finding_scope(ev),
+                    (ev.get("scoring") or {}).get("model_version", ""),
+                    ev.get("evaluated_at", ""),
+                    json.dumps(ev["score_breakdown"], ensure_ascii=False) if ev.get("score_breakdown") else "",
                 ]
             )
         return Response(
@@ -685,10 +715,13 @@ def export_risks_report(
         ev = f.evidence or {}
         what_obs = ev.get("what_observed") or f.description
         why_imp = ev.get("why_important") or "-"
+        integrity = evidence_status(f)
         finding_rows.append(
             f"[{idx}] {f.title} [{f.rule_key}]\n"
             f"    Ciddiyet: {_CRIT_LABEL_TR.get(f.severity, f.severity)} | Risk Puani: {f.score}/100 "
-            f"| Kanit Guveni: %{int(round(f.confidence * 100))} | Durum: {_STATUS_LABEL_TR.get(f.status, f.status)}\n"
+            f"| Sezgisel kanit katsayisi: {f.confidence:.2f} | Durum: {_STATUS_LABEL_TR.get(f.status, f.status)}\n"
+            f"    Model: {(ev.get('scoring') or {}).get('model_version', '-')} | Degerlendirme (UTC): {ev.get('evaluated_at', '-')}\n"
+            f"    Kanit durumu: {integrity} | Kaynak: {finding_scope(ev)}\n"
             f"    Etkilenen Cihaz: {asset_str} | Fabrika: {sites_map.get(asset.site_id, '-') if asset else '-'}\n"
             f"    Ne Gozlendi: {what_obs}\n"
             f"    Neden Onemli: {why_imp}\n"
@@ -726,18 +759,23 @@ def export_siem_cef_report(
     status: str | None = None,
     severity: str | None = None,
     rule_key: str | None = None,
+    scope: EvidenceScope = "all",
 ) -> Response:
     """Kurumsal SIEM / SOC (QRadar, Splunk, Sentinel, FortiSIEM) için CEF (Common Event Format) çıktısı."""
     org_id = ctx.organization_id
     stmt = (
         select(RiskFinding)
         .join(Asset, Asset.id == RiskFinding.asset_id)
-        .where(RiskFinding.organization_id == org_id)
+        .where(RiskFinding.organization_id == org_id, current_finding_evidence())
     )
     if site_id is not None:
         stmt = stmt.where(Asset.site_id == site_id)
     if status:
-        stmt = stmt.where(RiskFinding.status == status)
+        stmt = stmt.where(RiskFinding.status.in_(OPEN_FINDING_STATUSES) if status == "active" else RiskFinding.status == status)
+    if scope != "all":
+        stmt = stmt.where(finding_source() == scope)
+    if scope == "sensor":
+        stmt = stmt.where(operational_inventory())
     if severity:
         stmt = stmt.where(RiskFinding.severity == severity)
     if rule_key:
@@ -779,8 +817,9 @@ def export_siem_cef_report(
             f"dst={dst_ip} "
             f"dhost={_cef_escape(dhost)} "
             f"cn1Label=RiskScore cn1={f.score} "
-            f"cfp1Label=Confidence cfp1={f.confidence:.2f} "
+            f"cfp1Label=Heuristic evidence coefficient cfp1={f.confidence:.2f} "
             f"cs1Label=Status cs1={f.status} "
+            f"cs3Label=Observation source cs3={finding_scope(f.evidence)} "
             f"cs2Label=Recommendation cs2={_cef_escape(f.recommendation)} "
             f"rt={int(f.last_seen_at.timestamp() * 1000)}"
         )
@@ -833,7 +872,9 @@ def push_siem_alerts(
     findings = list(
         db.scalars(
             select(RiskFinding)
-            .where(RiskFinding.organization_id == org_id, RiskFinding.status.in_(("open", "investigating")))
+            .join(Asset, Asset.id == RiskFinding.asset_id)
+            .where(RiskFinding.organization_id == org_id, RiskFinding.status.in_(OPEN_FINDING_STATUSES),
+                   current_finding_evidence(), finding_source() == "sensor", operational_inventory())
             .order_by(RiskFinding.score.desc())
             .limit(200)
         ).all()

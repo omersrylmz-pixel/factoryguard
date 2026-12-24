@@ -26,6 +26,7 @@ class RiskScoringWeights:
 
 
 DEFAULT_WEIGHTS = RiskScoringWeights()
+SCORING_MODEL_VERSION = "factoryguard-heuristic-v1"
 
 CRITICALITY_POINTS: dict[str, int] = {
     "low": 8,
@@ -40,6 +41,7 @@ class RiskScoreResult:
     score: int  # 0..100
     severity: str  # low | medium | high | critical
     breakdown: dict[str, int]
+    inputs: dict[str, str | float | bool | None]
 
 
 def score_to_severity(score: int) -> str:
@@ -95,4 +97,11 @@ def calculate_risk_score(
         score=total,
         severity=score_to_severity(total),
         breakdown=breakdown,
+        inputs={
+            "scoring_criticality": asset_criticality if asset_criticality in CRITICALITY_POINTS else None,
+            "network_exposure_ratio": max(0.0, min(1.0, network_exposure_ratio)),
+            "catalog_cvss": verified_vuln_cvss,
+            "unexpected_behavior_signal": has_unexpected_behavior,
+            "inventory_gap_signal": has_inventory_gap,
+        },
     )

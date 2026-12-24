@@ -82,15 +82,15 @@ export function OnboardingWizard(props: Props) {
                 "No passive sensor enrolled. Generate a sensor token or start the 24/7 watch daemon.",
               )
             : t(
-                "18 endüstriyel protokolde 0-Tx pasif L7 trafik yakalayın.",
-                "Capture 0-Tx passive L7 traffic across 18 industrial protocols.",
+                "Pasif bir kaynak yapılandırın veya kayıtlı bir dosyayı analiz edin.",
+                "Configure a passive source or analyze an existing capture.",
               ),
       cta:
         props.sitesCount === 0
           ? t("Fabrika Oluştur (Ayarlar) →", "Create Plant Site →")
           : props.sensorsCount === 0
             ? t("Pasif Sensör Kaydet →", "Enroll Passive Sensor →")
-            : t("18-Protokol Örnek DPI Çalıştır ⚡", "Run Multi-Protocol Sample DPI ⚡"),
+            : t("Demo PCAP Analiz Et", "Analyze Demo PCAP"),
       onClick: props.sitesCount === 0 ? props.onOpenSettings : props.onStep1Capture,
     },
     {
@@ -124,12 +124,12 @@ export function OnboardingWizard(props: Props) {
   ];
 
   return (
-    <div className="rounded-md border border-zinc-200 bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#111113]">
+    <div className="rounded-md border border-zinc-200 bg-white p-3.5 dark:border-white/[0.08] dark:bg-fg-surface">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="font-mono text-[11px] font-bold tracking-wider text-sky-500 uppercase">
+          <span className="font-mono text-[11px] font-bold tracking-wider text-fg-accent uppercase">
             {state.isFreshEmptyDb
-              ? t("İLK KURULUM SİHİRBAZI (0-TX DEVREYE ALMA)", "FIRST-RUN ONBOARDING WIZARD (0-TX SETUP)")
+              ? t("İLK KURULUM SİHİRBAZI", "FIRST-RUN ONBOARDING WIZARD")
               : t("OT DEVREYE ALMA & BASELINE HAZIRLIK REHBERİ", "OT COMMISSIONING & BASELINE READINESS")}
           </span>
           <Badge tone={state.allComplete ? "emerald" : "amber"} dot>
@@ -163,15 +163,15 @@ export function OnboardingWizard(props: Props) {
           >
             <div>
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] font-bold tracking-wider text-sky-400 uppercase">
+                <span className="font-mono text-[10px] font-bold tracking-wider text-fg-accent uppercase">
                   {t(`ADIM ${item.step}`, `STEP ${item.step}`)}
                 </span>
                 <Badge tone={item.done ? "emerald" : "amber"} dot>
                   {item.done ? t("Tamamlandı", "Completed") : t("Aksiyon Bekliyor", "Action Needed")}
                 </Badge>
               </div>
-              <div className="mt-1 text-xs font-bold text-[#1C2434]">{item.title}</div>
-              <p className="mt-0.5 text-[11px] text-[#64748B]">{item.desc}</p>
+              <div className="mt-1 text-xs font-bold text-fg-text">{item.title}</div>
+              <p className="mt-0.5 text-[11px] text-fg-secondary">{item.desc}</p>
             </div>
             <div className="mt-2.5">
               <Button

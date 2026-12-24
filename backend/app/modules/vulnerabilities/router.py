@@ -18,6 +18,7 @@ from app.core.deps import AdminTenant, DbSession, Tenant, client_ip
 from app.models import VulnerabilityCatalog
 from app.modules.audit.service import record
 from app.modules.risk_engine.service import evaluate_organization_risks
+from app.modules.vulnerabilities.integrity import DEMO_ID_PREFIX, is_wrong_legacy_mapping
 
 router = APIRouter(prefix="/vulnerabilities", tags=["vulnerabilities"])
 
@@ -49,11 +50,21 @@ class VulnerabilityOut(BaseModel):
     description: str
     recommendation: str | None
     published_at: datetime | None
+    integrity_status: str = "current"
+
+
+def _catalog_out(entry: VulnerabilityCatalog) -> VulnerabilityOut:
+    result = VulnerabilityOut.model_validate(entry)
+    if is_wrong_legacy_mapping(entry.cve_id, entry.vendor, entry.product):
+        result.integrity_status = "invalid_catalog"
+    elif entry.cve_id.startswith(DEMO_ID_PREFIX):
+        result.integrity_status = "synthetic"
+    return result
 
 
 @router.get("/catalog", response_model=list[VulnerabilityOut])
 def list_vulnerability_catalog(db: DbSession, _ctx: Tenant):
-    return db.scalars(select(VulnerabilityCatalog).order_by(VulnerabilityCatalog.cve_id)).all()
+    return [_catalog_out(entry) for entry in db.scalars(select(VulnerabilityCatalog).order_by(VulnerabilityCatalog.cve_id))]
 
 
 @router.post("/catalog", response_model=VulnerabilityOut, status_code=status.HTTP_201_CREATED)
@@ -63,6 +74,8 @@ def add_vulnerability_to_catalog(
     db: DbSession,
     ctx: AdminTenant,
 ):
+    if is_wrong_legacy_mapping(body.cve_id, body.vendor, body.product):
+        raise HTTPException(422, "Ürün eşleşmesi SSA-472454 ile çelişiyor")
     vuln = VulnerabilityCatalog(
         cve_id=body.cve_id.upper(),
         cpe=body.cpe,
@@ -93,7 +106,7 @@ def add_vulnerability_to_catalog(
     )
     db.commit()
     evaluate_organization_risks(db, ctx.organization_id)
-    return vuln
+    return _catalog_out(vuln)
 
 
 _CURATED_ICS_KEV_FEED: list[dict[str, object]] = [

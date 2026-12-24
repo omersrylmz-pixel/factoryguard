@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.db import get_sessionmaker
 from app.core.security import MIN_PASSWORD_LENGTH, hash_password, hash_token, new_sensor_credential
@@ -39,8 +41,10 @@ from app.modules.ingestion.schemas import (
     ObservationIn,
     ObservationsIngestRequest,
 )
-from app.modules.ingestion.service import ingest_communications, ingest_observations
+from app.modules.ingestion.service import ingest_bundle
 from app.modules.risk_engine.service import evaluate_organization_risks
+from app.modules.vulnerabilities.integrity import DEMO_ENTRY
+from app.modules.vulnerabilities.maintenance import review_legacy_catalog
 
 
 def create_owner(email: str, full_name: str, org_name: str, password: str) -> tuple[User, Organization]:
@@ -159,28 +163,12 @@ def seed_demo(
                 version="0.1.0-zeek9",
                 status="active",
                 credential_fingerprint=fp,
-                last_seen_at=datetime.now(UTC),
             )
             db.add(sensor)
             db.flush()
-        else:
-            sensor.last_seen_at = datetime.now(UTC)
 
-        # Bilinen zafiyet kataloğu kaydı (kesin eşleşme örneği)
-        cve_code = "CVE-2023-28489"
-        vuln = db.scalar(select(VulnerabilityCatalog).where(VulnerabilityCatalog.cve_id == cve_code))
-        if vuln is None:
-            vuln = VulnerabilityCatalog(
-                cve_id=cve_code,
-                vendor="Siemens",
-                product="SIMATIC S7-1500",
-                version_exact="2.9.2",
-                cvss=9.1,
-                description="Doğrulanmış S7-1500 CPU firmware 2.9.2 sürümünde ağ üzerinden istismar edilebilir kritik zafiyet.",
-                recommendation="Üretici güvenlik bültenine göre firmware sürümünü v3.0.1 veya üzerine güncelleyin; erişimi yalnızca yetkili mühendislik istasyonuyla sınırlandırın.",
-            )
-            db.add(vuln)
-            db.flush()
+        if db.scalar(select(VulnerabilityCatalog.id).where(VulnerabilityCatalog.cve_id == DEMO_ENTRY["cve_id"])) is None:
+            db.add(VulnerabilityCatalog(**DEMO_ENTRY))
 
         now = datetime.now(UTC)
         obs_req = ObservationsIngestRequest(
@@ -240,7 +228,6 @@ def seed_demo(
                 ),
             ]
         )
-        ingest_observations(db, sensor, obs_req.observations)
 
         comm_req = CommunicationsIngestRequest(
             communications=[
@@ -306,10 +293,16 @@ def seed_demo(
                 ),
             ]
         )
-        ingest_communications(db, sensor, comm_req.communications)
+        ingest_bundle(db, sensor, obs_req.observations, comm_req.communications, source="demo")
 
-        # Bazı cihazları doğrulanmış envantere dönüştür, diğerlerini doğrulanmamış bırak
-        plc1 = db.scalar(select(Asset).where(Asset.organization_id == org.id, Asset.ip_address == "10.0.0.9"))
+        seeded_assets = {
+            asset.ip_address: asset for asset in db.scalars(select(Asset).where(
+                Asset.organization_id == org.id, Asset.site_id == site.id, Asset.evidence_origin == "demo",
+                Asset.ip_address.in_(("10.0.0.9", "10.0.0.8", "10.10.5.128", "10.0.0.20", "10.10.20.99")),
+            ))
+        }
+        # Onay yalnız demo envanter kaydına uygulanır.
+        plc1 = seeded_assets.get("10.0.0.9")
         if plc1:
             plc1.name = "Pres Hattı Ana PLC (S7-1500)"
             plc1.asset_type = "plc"
@@ -322,7 +315,7 @@ def seed_demo(
             plc1.is_verified = True
             plc1.confidence = 1.0
 
-        hmi1 = db.scalar(select(Asset).where(Asset.organization_id == org.id, Asset.ip_address == "10.0.0.8"))
+        hmi1 = seeded_assets.get("10.0.0.8")
         if hmi1:
             hmi1.name = "Pres Operatör HMI Paneli"
             hmi1.asset_type = "hmi"
@@ -334,7 +327,7 @@ def seed_demo(
             hmi1.is_verified = True
             hmi1.confidence = 1.0
 
-        scada = db.scalar(select(Asset).where(Asset.organization_id == org.id, Asset.ip_address == "10.10.5.128"))
+        scada = seeded_assets.get("10.10.5.128")
         if scada:
             scada.name = "Merkezi SCADA Sunucusu"
             scada.asset_type = "scada_server"
@@ -346,13 +339,13 @@ def seed_demo(
             scada.is_verified = True
             scada.confidence = 1.0
 
-        plc2 = db.scalar(select(Asset).where(Asset.organization_id == org.id, Asset.ip_address == "10.0.0.20"))
+        plc2 = seeded_assets.get("10.0.0.20")
         if plc2:
             plc2.zone_id = zone_ot.id
             plc2.criticality = "high"
             # kasıtlı olarak is_verified=False bırakılır -> UNKNOWN_OT_ASSET bulgusu üretir
 
-        rogue = db.scalar(select(Asset).where(Asset.organization_id == org.id, Asset.ip_address == "10.10.20.99"))
+        rogue = seeded_assets.get("10.10.20.99")
         if rogue:
             rogue.zone_id = zone_eng.id
             # kasıtlı olarak is_verified=False -> NEW_ASSET, UNEXPECTED_COMMUNICATION ve UNAPPROVED_REMOTE_PATH üretir
@@ -408,7 +401,24 @@ def main(argv=None) -> int:
     s.add_argument("--password", default="FactoryGuard2026!")
     s.add_argument("--org-name", default="TürkOtomotiv Sanayi A.Ş.")
 
+    catalog = sub.add_parser("review-legacy-catalog", help="SSA-472454 bulgu geçmişini incele (varsayılan: dry-run)")
+    catalog.add_argument("--organization-id", type=UUID, required=True)
+    catalog.add_argument("--apply", action="store_true", help="Planlanan bulgu açıklamalarını kaydet")
+    catalog.add_argument("--rollback", action="store_true", help="Bu bakımın eklediği açıklamaları geri al")
+
     a = p.parse_args(argv)
+    if a.cmd == "review-legacy-catalog":
+        with get_sessionmaker()() as db:
+            if not a.apply:
+                db.execute(text("SET TRANSACTION READ ONLY"))
+            if db.get(Organization, a.organization_id) is None:
+                p.error("Kuruluş bulunamadı")
+            result = review_legacy_catalog(db, a.organization_id, apply=a.apply, rollback=a.rollback)
+            if a.apply:
+                db.commit()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
 
     if a.cmd == "seed-demo":
         info = seed_demo(email=a.email, password=a.password, org_name=a.org_name)

@@ -1,1130 +1,289 @@
+import { useDemoPresence, useEvidenceScope } from "../hooks/useEvidenceScope";
+import { OperationalEmpty } from "../components/OperationalEmpty";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Background,
-  BackgroundVariant,
-  Controls,
-  MarkerType,
-  MiniMap,
-  ReactFlow,
-  type Edge,
-  type Node,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import {
-  inferPurdueTier,
-  PURDUE_NODE_TYPES as NODE_TYPES,
-  type IndustrialDeviceNodeData,
-  type PurdueTier,
-} from "../components/network/PurdueFlowNodes";
-import {
-  ASSET_TYPE_LABEL,
-  Badge,
-  Button,
-  Card,
-  CopyButton,
-  CriticalityBadge,
-  Empty,
-  ErrorBox,
-  Input,
-  PageHeader,
-  ProtocolBadge,
-  Select,
-  SlideOverDrawer,
-  StatCard,
-  formatDate,
-} from "../components/ui";
+import { Expand, Eye, EyeOff, ListFilter, Maximize, Minimize } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation, useSearchParams } from "react-router";
+import { Dropdown, IconButton, Modal, Toast } from "../components/foundation";
+import { findingCommunication } from "../components/dashboard/dashboardData";
+import { NetworkCanvas } from "../components/network/NetworkCanvas";
+import { ConnectionInspection, DeviceInspection, dismissesInspector } from "../components/network/NetworkInspection";
+import { NetworkDeviceList, RelationshipHistory } from "../components/network/NetworkPanels";
+import { filterNetwork, type NetworkLayout, type NetworkSelection } from "../components/network/networkLayout";
+import { Button, ErrorBox, Select } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api } from "../services/api";
+import type { AssetDetail, BaselineApproveResult, CommunicationGraph, EvidenceScope, Page, RiskFinding, Site, Zone } from "../types/api";
 import { downloadJsonFile, downloadTextFile } from "../utils/download";
-import { buildFirewallRules, type FirewallVendor } from "../utils/firewallPolicy";
-import type {
-  BaselineApproveResult,
-  CommunicationGraph,
-  GraphNode,
-  Site,
-} from "../types/api";
-
-type LayoutMode = "purdue" | "hub" | "ring";
+import { buildFirewallRules, hasPolicyEvidence, type FirewallVendor } from "../utils/firewallPolicy";
+import { evidenceScopeLabel, evidenceScopes } from "../utils/telemetryStatus";
+import "./network-workspace.css";
 
 export { buildFirewallRules };
 
+const emptyGraph: CommunicationGraph = { nodes: [], edges: [] };
+const layoutPreference = "fg.networkLayout";
+function preferredLayout(): NetworkLayout {
+  try {
+    const saved = localStorage.getItem(layoutPreference);
+    if (saved === "purdue" || saved === "hub" || saved === "ring") return saved;
+  } catch {
+    // The map still works when storage is blocked.
+  }
+  return "free";
+}
+
+const firewallFormats = { fortigate: "conf", paloalto: "txt", cisco: "cfg", nftables: "nft" } as const;
+const wideQuery = "(min-width: 75rem)";
+function watchWide(notify: () => void) {
+  const media = window.matchMedia(wideQuery);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+}
+
+async function relationshipFindings(edge: CommunicationGraph["edges"][number], scope: EvidenceScope) {
+  const ids = [...new Set([edge.source_asset_id, edge.target_asset_id].filter(Boolean))];
+  const groups = await Promise.all(ids.map(async id => {
+    const url = `/risks?asset_id=${encodeURIComponent(id)}&site_id=${encodeURIComponent(edge.site_id)}&limit=200&scope=${scope}`;
+    const first = await api<Page<RiskFinding>>(url);
+    const rest = await Promise.all(Array.from({ length: Math.ceil(first.total / 200) - 1 }, (_, index) =>
+      api<Page<RiskFinding>>(`${url}&offset=${(index + 1) * 200}`)));
+    return [first, ...rest].flatMap(page => page.items);
+  }));
+  return [...new Map(groups.flat().map(finding => [finding.id, finding])).values()];
+}
+
 export default function NetworkPage() {
   const { activeOrg, canEditAssets } = useAuth();
-  const { t, theme } = useLang();
-  const isDark = theme === "dark";
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  return <NetworkWorkspace key={activeOrg?.id} activeOrg={activeOrg} canEditAssets={canEditAssets} />;
+}
 
+function NetworkWorkspace({ activeOrg, canEditAssets }: Pick<ReturnType<typeof useAuth>, "activeOrg" | "canEditAssets">) {
+  const { t } = useLang();
+  const client = useQueryClient();
+  const [parameters] = useSearchParams();
+  const { scope, selectScope } = useEvidenceScope();
+  const navigationKey = useLocation().key;
+  const urlProtocol = parameters.get("protocol") ?? "";
+  const linkedRelationship = parameters.get("relationship");
+  const handledRelationship = useRef<string | null>(null);
   const [siteId, setSiteId] = useState("");
-  const [protocolFilter, setProtocolFilter] = useState(searchParams.get("protocol") ?? "");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [showEdgeLabels, setShowEdgeLabels] = useState(true);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("purdue");
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [baselineNotice, setBaselineNotice] = useState<string | null>(null);
+  const [protocol, setProtocol] = useState(urlProtocol);
+  const [search, setSearch] = useState("");
+  const [mode, setMode] = useState<NetworkLayout>(preferredLayout);
+  const [labels, setLabels] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [selection, setSelection] = useState<NetworkSelection>(null);
+  const [notice, setNotice] = useState<string>();
+  const wide = useSyncExternalStore(watchWide, () => window.matchMedia(wideQuery).matches, () => true);
+  const [listPreference, setListPreference] = useState<boolean>();
+  const listOpen = listPreference ?? wide;
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [firewallOpen, setFirewallOpen] = useState(false);
+  const [vendor, setVendor] = useState<FirewallVendor>("fortigate");
+  const [copied, setCopied] = useState(false);
+  const clearInspection = useCallback(() => setSelection(null), []);
+  const select = useCallback((value: NetworkSelection) => {
+    setSelection(value);
+    if (value?.kind === "connection") setHistoryOpen(true);
+  }, []);
 
-  // Otomatik Güvenlik Duvarı (Conduit) Kural Üretici durumu
-  const [fwOpen, setFwOpen] = useState(false);
-  const [fwVendor, setFwVendor] = useState<FirewallVendor>("fortigate");
-  const [fwCopied, setFwCopied] = useState(false);
+  useEffect(() => { setProtocol(urlProtocol); clearInspection(); }, [urlProtocol, scope, clearInspection]);
+  useEffect(() => {
+    function exit(event: KeyboardEvent) {
+      if (!dismissesInspector(event, Boolean(document.querySelector("dialog[open]")))) return;
+      if (selection) clearInspection();
+      else if (fullscreen) setFullscreen(false);
+    }
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, [fullscreen, selection, clearInspection]);
 
-  const sitesQuery = useQuery({
-    queryKey: ["sites", activeOrg?.id],
-    queryFn: () => api<Site[]>("/sites"),
-    enabled: !!activeOrg,
-  });
-
+  const sites = useQuery({ queryKey: ["sites", activeOrg?.id], queryFn: () => api<Site[]>("/sites"), enabled: !!activeOrg });
+  const zones = useQuery({ queryKey: ["zones", activeOrg?.id], queryFn: () => api<Zone[]>("/zones"), enabled: !!activeOrg });
   const graphQuery = useQuery({
-    queryKey: ["communications-graph", activeOrg?.id, siteId],
-    queryFn: () =>
-      api<CommunicationGraph>(`/communications/graph${siteId ? `?site_id=${siteId}` : ""}`),
+    queryKey: ["communications-graph", activeOrg?.id, siteId, scope],
+    queryFn: () => api<CommunicationGraph>(`/communications/graph?scope=${scope}${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ""}`),
     enabled: !!activeOrg,
   });
+  const operationalEmpty = scope === "sensor" && graphQuery.isSuccess && graphQuery.data.edges.length === 0;
+  const hasDemo = useDemoPresence(activeOrg?.id, "network", operationalEmpty, siteId);
+  const full = graphQuery.isError ? emptyGraph : graphQuery.data ?? emptyGraph;
+  const protocols = useMemo(() => Array.from(new Set(full.edges.map(edge => edge.protocol).filter(Boolean))).sort(), [full]);
+  const { nodes, edges, drawableEdges } = useMemo(() => filterNetwork(full, protocol, search), [full, protocol, search]);
+  useEffect(() => {
+    if (!linkedRelationship || handledRelationship.current === navigationKey || !graphQuery.isSuccess) return;
+    const edge = edges.find(item => item.id === linkedRelationship);
+    if (!edge) return;
+    handledRelationship.current = navigationKey;
+    select({ kind: "connection", id: edge.id });
+  }, [edges, graphQuery.isSuccess, linkedRelationship, navigationKey, select]);
+  const graph = useMemo(() => ({ nodes, edges: drawableEdges }), [nodes, drawableEdges]);
+  const approvedCount = edges.filter(edge => edge.is_baseline_approved).length;
+  const crossZoneCount = edges.filter(edge => edge.cross_zone).length;
+  const selectedNode = selection?.kind === "device" ? nodes.find(node => node.id === selection.id) : undefined;
+  const selectedEdge = selection?.kind === "connection" ? edges.find(edge => edge.id === selection.id) : undefined;
+  const currentSelection = selectedNode || selectedEdge ? selection : null;
+  const related = selectedNode ? edges.filter(edge => edge.source_asset_id === selectedNode.id || edge.target_asset_id === selectedNode.id) : [];
 
-  const approveSingleMut = useMutation({
-    mutationFn: (commId: string) =>
-      api<BaselineApproveResult>(`/communications/${commId}/approve-baseline`, { method: "POST" }),
-    onSuccess: async () => {
-      setBaselineNotice(
-        t(
-          "İletişim akışı onaylı fabrika baseline listesine eklendi.",
-          "Communication flow added to the approved plant baseline.",
-        ),
-      );
+  const details = useQuery({
+    queryKey: ["asset", activeOrg?.id, selectedNode?.id],
+    queryFn: () => api<AssetDetail>(`/assets/${encodeURIComponent(selectedNode!.id)}`),
+    enabled: !!activeOrg && !!selectedNode,
+  });
+  const connectionRisks = useQuery({
+    queryKey: ["risks", activeOrg?.id, "relationship", scope, selectedEdge?.id],
+    queryFn: () => relationshipFindings(selectedEdge!, scope),
+    enabled: !!activeOrg && !!selectedEdge,
+  });
+  const matchedFindings = connectionRisks.data?.filter(finding => (scope === "all" || finding.observation_scope === scope)
+    && findingCommunication(finding, full.edges)?.id === selectedEdge?.id);
+
+  const approval = useMutation({
+    mutationFn: (id?: string) => api<BaselineApproveResult>(id
+      ? `/communications/${encodeURIComponent(id)}/approve-baseline?scope=${scope}`
+      : `/communications/approve-all-baseline?scope=${scope}${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ""}`, { method: "POST" }),
+    onSuccess: async (_, id) => {
+      setNotice(id ? t("İlişki baseline olarak onaylandı.", "Relationship approved as baseline.")
+        : t("Kapsamdaki ilişkiler baseline olarak onaylandı.", "Relationships in scope approved as baseline."));
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["communications-graph", activeOrg?.id] }),
-        qc.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
+        client.invalidateQueries({ queryKey: ["communications-graph", activeOrg?.id] }),
+        client.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
+        client.invalidateQueries({ queryKey: ["asset", activeOrg?.id] }),
+        client.invalidateQueries({ queryKey: ["report-summary", activeOrg?.id] }),
       ]);
     },
   });
-
-  const approveAllMut = useMutation({
-    mutationFn: () =>
-      api<BaselineApproveResult>(
-        `/communications/approve-all-baseline${siteId ? `?site_id=${siteId}` : ""}`,
-        { method: "POST" },
-      ),
-    onSuccess: async (res) => {
-      setBaselineNotice(
-        t(
-          `${res.approved_flows} iletişim akışı onaylı fabrika baseline'ı olarak kaydedildi.`,
-          `${res.approved_flows} communication flows saved as approved plant baseline.`,
-        ),
-      );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["communications-graph", activeOrg?.id] }),
-        qc.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
-      ]);
-    },
+  const policyGraph = useQuery({
+    queryKey: ["communications-graph", activeOrg?.id, siteId, "sensor"],
+    queryFn: () => api<CommunicationGraph>(`/communications/graph?scope=sensor${siteId ? `&site_id=${encodeURIComponent(siteId)}` : ""}`),
+    enabled: !!activeOrg && firewallOpen && (scope === "all" || scope === "sensor"),
   });
+  const visibleIds = new Set(edges.map(edge => edge.id));
+  const previewEdges = (scope === "all" || scope === "sensor") && !policyGraph.isError
+    ? (policyGraph.data?.edges ?? []).filter(edge => visibleIds.has(edge.id)) : [];
+  const policyCount = previewEdges.filter(hasPolicyEvidence).length;
+  const policy = firewallOpen ? buildFirewallRules(previewEdges, vendor) : "";
+  const filterCount = Number(Boolean(siteId)) + Number(Boolean(protocol)) + Number(scope !== "sensor");
+  const filterLabel = t("Filtreler", "Filters");
+  const firewallTitle = t("Conduit güvenlik duvarı kuralları", "Conduit firewall rules");
 
-  const sites = sitesQuery.data ?? [];
-  const allNodes = graphQuery.data?.nodes ?? [];
-  const allEdges = graphQuery.data?.edges ?? [];
-
-  const protocols = Array.from(new Set(allEdges.map((e) => e.protocol))).sort();
-  const qLow = searchTerm.trim().toLowerCase();
-
-  const edges = allEdges.filter((e) => {
-    if (protocolFilter && e.protocol !== protocolFilter) return false;
-    if (qLow) {
-      const matchSrc =
-        (e.source_ip ?? "").toLowerCase().includes(qLow) ||
-        e.source_label.toLowerCase().includes(qLow) ||
-        e.protocol.toLowerCase().includes(qLow);
-      const matchDst =
-        (e.target_ip ?? "").toLowerCase().includes(qLow) ||
-        e.target_label.toLowerCase().includes(qLow);
-      if (!matchSrc && !matchDst) return false;
-    }
-    return true;
-  });
-
-  const activeNodeIds = new Set(edges.flatMap((e) => [e.source_asset_id, e.target_asset_id]));
-  const nodes =
-    protocolFilter || qLow ? allNodes.filter((n) => activeNodeIds.has(n.id)) : allNodes;
-
-  const approvedCount = edges.filter((e) => e.is_baseline_approved).length;
-  const crossZoneCount = edges.filter((e) => e.cross_zone).length;
-
-  // Blast Radius (Etki Alanı) komşuluk kümesi
-  const blastNeighborIds = useMemo(() => {
-    const s = new Set<string>();
-    if (!selectedNodeId) return s;
-    s.add(selectedNodeId);
-    for (const e of edges) {
-      if (e.source_asset_id === selectedNodeId) s.add(e.target_asset_id);
-      if (e.target_asset_id === selectedNodeId) s.add(e.source_asset_id);
-    }
-    return s;
-  }, [selectedNodeId, edges]);
-
-  // React Flow Düğümleri ve Animasyonlu Kenarları
-  const { rfNodes, rfEdges } = useMemo(() => {
-    const degreeMap = new Map<string, number>();
-    const nodeProtos = new Map<string, Set<string>>();
-    const nodeCrossZone = new Map<string, number>();
-
-    for (const e of edges) {
-      degreeMap.set(e.source_asset_id, (degreeMap.get(e.source_asset_id) ?? 0) + 1);
-      degreeMap.set(e.target_asset_id, (degreeMap.get(e.target_asset_id) ?? 0) + 1);
-      const cleanP = e.protocol.replace(/\?+$/, "").toUpperCase();
-      for (const id of [e.source_asset_id, e.target_asset_id]) {
-        const set = nodeProtos.get(id) ?? new Set<string>();
-        set.add(cleanP);
-        nodeProtos.set(id, set);
-        if (e.cross_zone) {
-          nodeCrossZone.set(id, (nodeCrossZone.get(id) ?? 0) + 1);
-        }
-      }
-    }
-
-    const byTier: Record<PurdueTier, GraphNode[]> = { L3: [], L2: [], L1: [] };
-    for (const n of nodes) {
-      byTier[inferPurdueTier(n)].push(n);
-    }
-
-    const maxInTier = Math.max(4, byTier.L3.length, byTier.L2.length, byTier.L1.length);
-    const colsPerRow = Math.min(5, Math.max(4, Math.ceil(maxInTier / 2)));
-    const laneWidth = Math.max(1160, colsPerRow * 245 + 90);
-
-    const outNodes: Node[] = [];
-
-    if (layoutMode === "purdue") {
-      const lanes: {
-        tier: PurdueTier;
-        code: string;
-        title: string;
-        subtitle: string;
-        yTop: number;
-        height: number;
-        borderCol: string;
-        bgCol: string;
-        badgeBg: string;
-      }[] = [
-        {
-          tier: "L3",
-          code: "PURDUE L3 / IT",
-          title: t("Operasyon & Kurumsal Ağ", "Operations & Enterprise IT"),
-          subtitle: t("Historian, Sunucu, Endüstriyel Switch & İş İstasyonu", "Historian, Servers, Switches & Workstations"),
-          yTop: 16,
-          height: byTier.L3.length > colsPerRow ? 290 : 185,
-          borderCol: isDark ? "#334155" : "#CBD5E1",
-          bgCol: isDark ? "rgba(15, 23, 42, 0.72)" : "rgba(248, 250, 252, 0.9)",
-          badgeBg: "#475569",
-        },
-        {
-          tier: "L2",
-          code: "PURDUE L2 · SCADA / HMI",
-          title: t("Süpervizör Kontrol & Operatör HMI", "Supervisory Control, SCADA & Operator HMI"),
-          subtitle: t("SCADA Sunucusu, Dokunmatik HMI Paneli, Mühendislik İstasyonu", "SCADA Servers, Touch HMIs, Engineering Workstations"),
-          yTop: 0,
-          height: byTier.L2.length > colsPerRow ? 290 : 195,
-          borderCol: isDark ? "#1D4ED8" : "#93C5FD",
-          bgCol: isDark ? "rgba(11, 25, 44, 0.78)" : "rgba(239, 246, 255, 0.88)",
-          badgeBg: "#2563EB",
-        },
-        {
-          tier: "L1",
-          code: "PURDUE L1 / L0 · SAHA KONTROL",
-          title: t("PLC, RTU & Saha Kontrol Katmanı", "PLC, RTU & Field Control Layer"),
-          subtitle: t("Programlanabilir Kontrolcüler (PLC), RTU, I/O ve Aktüatörler", "Programmable Logic Controllers (PLCs), RTUs & Field I/O"),
-          yTop: 0,
-          height: byTier.L1.length > colsPerRow ? 310 : 200,
-          borderCol: isDark ? "#B45309" : "#FCD34D",
-          bgCol: isDark ? "rgba(21, 19, 36, 0.82)" : "rgba(255, 251, 235, 0.9)",
-          badgeBg: "#D97706",
-        },
-      ];
-
-      lanes[1].yTop = lanes[0].yTop + lanes[0].height + 24;
-      lanes[2].yTop = lanes[1].yTop + lanes[1].height + 24;
-
-      for (const lane of lanes) {
-        const tierList = byTier[lane.tier].sort((a, b) =>
-          (a.ip_address ?? a.label).localeCompare(b.ip_address ?? b.label),
-        );
-        outNodes.push({
-          id: `lane-${lane.tier}`,
-          type: "purdueLane",
-          position: { x: 16, y: lane.yTop },
-          draggable: false,
-          selectable: false,
-          focusable: false,
-          zIndex: -1,
-          data: {
-            code: lane.code,
-            title: lane.title,
-            subtitle: lane.subtitle,
-            width: laneWidth,
-            height: lane.height,
-            borderCol: lane.borderCol,
-            bgCol: lane.bgCol,
-            badgeBg: lane.badgeBg,
-            countLabel: t(`${tierList.length} Düğüm`, `${tierList.length} Nodes`),
-          },
-        });
-
-        tierList.forEach((n, idx) => {
-          const row = Math.floor(idx / colsPerRow);
-          const col = idx % colsPerRow;
-          const rowCount = Math.min(colsPerRow, tierList.length - row * colsPerRow);
-          const totalRowW = rowCount * 235;
-          const startX = 16 + Math.max(36, (laneWidth - totalRowW) / 2);
-
-          const x = startX + col * 238;
-          const y = lane.yTop + 52 + row * 124;
-
-          const isSel = selectedNodeId === n.id;
-          const isNeighbor = !isSel && blastNeighborIds.has(n.id);
-          const dimmed = Boolean(selectedNodeId && !blastNeighborIds.has(n.id));
-
-          outNodes.push({
-            id: n.id,
-            type: "industrialDevice",
-            position: { x, y },
-            zIndex: isSel ? 20 : isNeighbor ? 15 : 10,
-            data: {
-              node: n,
-              tier: lane.tier,
-              protocols: Array.from(nodeProtos.get(n.id) ?? []),
-              flowCount: degreeMap.get(n.id) ?? 0,
-              crossZoneCount: nodeCrossZone.get(n.id) ?? 0,
-              isSelected: isSel,
-              isBlastNeighbor: isNeighbor,
-              dimmed,
-            },
-          });
-        });
-      }
-    } else {
-      // Hub veya Halka (Ring) Yerleşimi
-      const sorted = [...nodes].sort(
-        (a, b) => (degreeMap.get(b.id) ?? 0) - (degreeMap.get(a.id) ?? 0),
-      );
-      const centerX = 520;
-      const centerY = 300;
-      sorted.forEach((n, idx) => {
-        let x = centerX;
-        let y = centerY;
-        if (layoutMode === "hub" && idx === 0) {
-          x = centerX;
-          y = centerY;
-        } else {
-          const ringIdx = layoutMode === "hub" ? idx - 1 : idx;
-          const totalRing = Math.max(1, layoutMode === "hub" ? sorted.length - 1 : sorted.length);
-          const angle = (2 * Math.PI * ringIdx) / totalRing - Math.PI / 2;
-          const rx = 430;
-          const ry = 235;
-          x = centerX + rx * Math.cos(angle);
-          y = centerY + ry * Math.sin(angle);
-        }
-        const isSel = selectedNodeId === n.id;
-        const isNeighbor = !isSel && blastNeighborIds.has(n.id);
-        const dimmed = Boolean(selectedNodeId && !blastNeighborIds.has(n.id));
-
-        outNodes.push({
-          id: n.id,
-          type: "industrialDevice",
-          position: { x, y },
-          zIndex: isSel ? 20 : 10,
-          data: {
-            node: n,
-            tier: inferPurdueTier(n),
-            protocols: Array.from(nodeProtos.get(n.id) ?? []),
-            flowCount: degreeMap.get(n.id) ?? 0,
-            crossZoneCount: nodeCrossZone.get(n.id) ?? 0,
-            isSelected: isSel,
-            isBlastNeighbor: isNeighbor,
-            dimmed,
-          },
-        });
-      });
-    }
-
-    const outEdges: Edge[] = edges.map((e) => {
-      const inBlast =
-        !selectedNodeId ||
-        e.source_asset_id === selectedNodeId ||
-        e.target_asset_id === selectedNodeId;
-      const isUnauthorizedOrCross = e.cross_zone && !e.is_baseline_approved;
-      const strokeColor = isUnauthorizedOrCross
-        ? "#EF4444"
-        : e.is_baseline_approved
-          ? "#10B981"
-          : "#38BDF8";
-      const cleanProto = e.protocol.replace(/\?+$/, "").toUpperCase();
-      const labelText = showEdgeLabels
-        ? `${cleanProto}${e.target_port ? `:${e.target_port}` : ""}`
-        : undefined;
-
-      return {
-        id: e.id,
-        source: e.source_asset_id,
-        target: e.target_asset_id,
-        animated: inBlast,
-        label: inBlast ? labelText : undefined,
-        labelStyle: {
-          fill: isDark ? "#F8FAFC" : "#0F172A",
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          fontWeight: 700,
-        },
-        labelBgStyle: {
-          fill: isDark ? "#0F172A" : "#FFFFFF",
-          stroke: strokeColor,
-          strokeWidth: 1,
-          fillOpacity: 0.94,
-        },
-        labelBgPadding: [5, 3] as [number, number],
-        labelBgBorderRadius: 4,
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: strokeColor,
-          width: 16,
-          height: 16,
-        },
-        style: {
-          stroke: strokeColor,
-          strokeWidth: inBlast ? 2.2 : 1.2,
-          strokeDasharray: isUnauthorizedOrCross ? "6 4" : undefined,
-          opacity: inBlast ? 1 : 0.14,
-        },
-      };
+  function exportTopology() {
+    downloadJsonFile("factoryguard-topology-snapshot.json", {
+      exported_at: new Date().toISOString(), organization: activeOrg?.name ?? null, layout_mode: mode,
+      blast_radius_node_id: selection?.kind === "device" ? selection.id : null,
+      summary: { nodes: nodes.length, edges: edges.length, approved_baseline: approvedCount, cross_zone: crossZoneCount },
+      nodes, edges,
     });
-
-    return { rfNodes: outNodes, rfEdges: outEdges };
-  }, [nodes, edges, layoutMode, isDark, selectedNodeId, blastNeighborIds, showEdgeLabels, t]);
-
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
-  const selectedNodeEdges = selectedNode
-    ? edges.filter(
-        (e) => e.source_asset_id === selectedNode.id || e.target_asset_id === selectedNode.id,
-      )
-    : [];
-
-  const generatedFirewallConfig = buildFirewallRules(edges, fwVendor);
-
-  function handleCopyFirewallRules() {
-    void navigator.clipboard?.writeText(generatedFirewallConfig);
-    setFwCopied(true);
-    setTimeout(() => setFwCopied(false), 2000);
   }
 
-  function handleDownloadFirewallRules() {
-    const extMap: Record<typeof fwVendor, string> = {
-      fortigate: "conf",
-      paloalto: "txt",
-      cisco: "cfg",
-      nftables: "nft",
-    };
-    const filename = `factoryguard-conduit-${fwVendor}.${extMap[fwVendor]}`;
-    downloadTextFile(filename, generatedFirewallConfig);
-  }
+  const inspector = currentSelection ? <>
+    <DeviceInspection node={selectedNode} details={details.data} scope={scope}
+      zone={zones.data?.find(zone => zone.id === selectedNode?.zone_id)?.name} relationships={related}
+      error={details.error} loading={details.isLoading} onClose={clearInspection}
+      onConnection={id => select({ kind: "connection", id })} />
+    <ConnectionInspection edge={selectedEdge} onClose={clearInspection} canApprove={canEditAssets}
+      approving={approval.isPending} onApprove={id => approval.mutate(id)}
+      findings={matchedFindings} findingsError={connectionRisks.error} findingsLoading={connectionRisks.isLoading}
+      error={approval.variables === selectedEdge?.id ? approval.error : undefined} />
+  </> : undefined;
 
-  function handleExportTopologyJson() {
-    if (nodes.length === 0 && edges.length === 0) return;
-    const payload = {
-      exported_at: new Date().toISOString(),
-      organization: activeOrg?.name ?? null,
-      layout_mode: layoutMode,
-      blast_radius_node_id: selectedNodeId,
-      summary: {
-        nodes: nodes.length,
-        edges: edges.length,
-        approved_baseline: approvedCount,
-        cross_zone: crossZoneCount,
-      },
-      nodes,
-      edges,
-    };
-    downloadJsonFile("factoryguard-topology-snapshot.json", payload);
-  }
+  return <div className="fg-net-workspace" data-fullscreen={fullscreen}>
+    <NetworkCanvas graph={graph} mode={mode} scope={`${activeOrg?.id}:${siteId}:${scope}:${protocol}:${search}`}
+      placementScope={`${activeOrg?.id}:${siteId}`} selection={currentSelection} inspector={inspector}
+      deviceList={<NetworkDeviceList nodes={nodes} search={search} expanded={listOpen} onToggle={() => setListPreference(!listOpen)}
+        onSearch={value => { setSearch(value); clearInspection(); }}
+        onSelect={select} selectedId={selectedNode?.id} unavailable={!graphQuery.isSuccess} />}
+      listOpen={listOpen} wide={wide}
+      onSelect={select} labels={labels} error={graphQuery.error} loading={graphQuery.isLoading}
+      toolbar={({ fit, reset }) => <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-fg-border px-3 py-3 sm:px-5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5">
+          <h1 className="text-(length:--fg-text-page) leading-tight font-semibold tracking-tight">{t("Ağ haritası", "Network map")}</h1>
+          <p className="font-mono text-xs text-fg-secondary">
+            {evidenceScopeLabel(scope, t)} · {graphQuery.isSuccess ? t(`${nodes.length} cihaz / ${edges.length} ilişki`, `${nodes.length} devices / ${edges.length} relationships`) : "—"}
+          </p>
+          {operationalEmpty && <OperationalEmpty hasDemo={hasDemo} onDemo={() => selectScope("demo", ["relationship"])} />}
+        </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <div className="w-39 shrink-0">
+            <Select aria-label={t("Yerleşim", "Layout")} value={mode} onChange={event => {
+                const next = event.currentTarget.value as NetworkLayout;
+                setMode(next);
+                try { localStorage.setItem(layoutPreference, next); } catch { /* Preference remains in this window. */ }
+              }}>
+              <option value="free">{t("Serbest görünüm", "Free view")}</option>
+              <option value="purdue">{t("Purdue katmanları", "Purdue layers")}</option>
+              <option value="hub">{t("Merkez düğüm", "Center hub")}</option>
+              <option value="ring">{t("Halka", "Ring")}</option>
+            </Select>
+          </div>
+          <Dropdown label={`${filterLabel}${filterCount ? ` (${filterCount})` : ""}`} panelClassName="right-0 mt-2"
+            trigger={<span className={`flex items-center gap-1.5 text-[13px] ${filterCount ? "text-fg-accent" : ""}`}>
+              <ListFilter size={16} aria-hidden="true" /> {filterLabel}{filterCount > 0 && <span>{filterCount}</span>}
+            </span>}>
+            {close => <div className="grid w-60 gap-3 p-3">
+              <Select label={t("Tesis", "Site")} value={siteId} onChange={event => { setSiteId(event.currentTarget.value); clearInspection(); }}>
+                <option value="">{t("Tüm tesisler", "All sites")}</option>
+                {sites.data?.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+              </Select>
+              <Select label={t("Protokol", "Protocol")} value={protocol} onChange={event => { setProtocol(event.currentTarget.value); clearInspection(); }}>
+                <option value="">{t("Tüm protokoller", "All protocols")}</option>
+                {protocol && !protocols.includes(protocol) && <option value={protocol}>{protocol.toUpperCase()}</option>}
+                {protocols.map(item => <option key={item} value={item}>{item.toUpperCase()}</option>)}
+              </Select>
+              <ErrorBox error={sites.error} />
+              <Select label={t("Veri kapsamı", "Evidence scope")} value={scope} onChange={event => selectScope(event.currentTarget.value as EvidenceScope, ["relationship"])}>
+                {evidenceScopes.map(value => <option key={value} value={value}>{evidenceScopeLabel(value, t)}</option>)}
+              </Select>
+              <div className="flex justify-between gap-1">
+                <Button size="sm" variant="ghost" onClick={() => { setProtocol(""); setSiteId(""); clearInspection(); }}>{t("Temizle", "Clear")}</Button>
+                <Button size="sm" onClick={close}>{t("Tamam", "Done")}</Button>
+              </div>
+            </div>}
+          </Dropdown>
+          <div className="flex shrink-0 items-center">
+            <IconButton label={t("Protokol etiketleri", "Protocol labels")} aria-pressed={labels} onClick={() => setLabels(value => !value)}
+              className={labels ? "bg-fg-accent-soft text-fg-accent" : ""}>{labels ? <Eye size={16} /> : <EyeOff size={16} />}</IconButton>
+            <IconButton label={t("Görünüme sığdır", "Fit to view")} onClick={fit}><Maximize size={16} /></IconButton>
+            <IconButton label={fullscreen ? t("Tam ekrandan çık", "Exit fullscreen") : t("Tam ekran", "Fullscreen")}
+              onClick={() => setFullscreen(value => !value)}>{fullscreen ? <Minimize size={16} /> : <Expand size={16} />}</IconButton>
+          </div>
+          <Dropdown label={t("İşlemler", "Actions")}
+            trigger={<span className="text-[13px]">{t("İşlemler", "Actions")}</span>}>
+            {close => <div className="grid w-64 justify-stretch gap-1 p-2">
+              <p className="px-2 py-1 text-xs text-fg-secondary">{t(`${approvedCount} baseline onaylı · ${crossZoneCount} bölgeler arası`, `${approvedCount} baseline approved · ${crossZoneCount} cross-zone`)}</p>
+              <Button variant="ghost" onClick={() => { close(); reset(); }}>{t("Yerleşimi sıfırla", "Reset layout")}</Button>
+              <Button variant="ghost" onClick={() => { close(); void graphQuery.refetch(); }}>{t("Yenile", "Refresh")}</Button>
+              <Button variant="ghost" onClick={() => { close(); setHistoryOpen(true); }}>{t("İletişim geçmişi", "Communication history")}</Button>
+              <Button variant="ghost" disabled={!nodes.length && !edges.length} onClick={() => { close(); exportTopology(); }}>{t("Topoloji JSON indir", "Export topology JSON")}</Button>
+              <Button variant="ghost" onClick={() => { close(); setFirewallOpen(true); setCopied(false); }}>{firewallTitle}</Button>
+              {canEditAssets && <Button variant="ghost" disabled={!edges.length || approval.isPending}
+                onClick={() => { close(); approval.mutate(undefined); }}>{siteId
+                  ? t("Tesis baseline’ını onayla", "Approve site baseline") : t("Kuruluş baseline’ını onayla", "Approve organization baseline")}</Button>}
+            </div>}
+          </Dropdown>
+        </div>
+      </header>} />
+    <RelationshipHistory edges={edges} selectedId={selectedEdge?.id} open={historyOpen} onToggle={() => setHistoryOpen(value => !value)}
+      onSelect={select} unavailable={!graphQuery.isSuccess} />
+    {!selectedEdge && <ErrorBox error={approval.error} />}
+    {notice && <Toast><button className="cursor-pointer text-left" type="button" onClick={() => setNotice(undefined)}>{notice} ×</button></Toast>}
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        breadcrumb={t("Ağ Topolojisi", "Network Topology")}
-        title={t("İnteraktif OT Ağ Topolojisi & Blast Radius Analizi", "Interactive OT Network Topology & Blast Radius Analysis")}
-        subtitle={t(
-          "React Flow tabanlı ISA-95 / Purdue katman haritası, canlı trafik akışları, etki alanı (Blast Radius) odaklanması ve Conduit kural üretici",
-          "React Flow powered ISA-95 / Purdue layer map, animated traffic flows, Blast Radius focus mode and Conduit policy generator",
-        )}
-        actions={
-          <>
-            <Button
-              variant="secondary"
-              disabled={nodes.length === 0 && edges.length === 0}
-              onClick={handleExportTopologyJson}
-            >
-              <span>{t("↓ Topoloji JSON", "↓ Export JSON")}</span>
-            </Button>
-            <Button variant="secondary" onClick={() => setFwOpen((prev) => !prev)}>
-              <svg className="h-3.5 w-3.5 text-sky-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              <span>
-                {fwOpen
-                  ? t("Conduit Kurallarını Gizle", "Hide Conduit Policy")
-                  : t("Conduit Güvenlik Duvarı Kuralı Üret", "Generate Conduit Firewall Rules")}
-              </span>
-            </Button>
-            {canEditAssets && edges.length > 0 && (
-              <Button
-                variant="outline"
-                disabled={approveAllMut.isPending}
-                onClick={() => approveAllMut.mutate()}
-              >
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                <span>
-                  {approveAllMut.isPending
-                    ? t("Kaydediliyor…", "Saving…")
-                    : t("Tümünü Baseline Onayla", "Approve All as Baseline")}
-                </span>
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void graphQuery.refetch()}>
-              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
-              <span>{t("Topolojiyi Yenile", "Refresh Topology")}</span>
-            </Button>
-          </>
-        }
-      />
-
-      {/* 4 KPI StatCard */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label={t("Aktif Topoloji Düğümü", "Active Topology Nodes")}
-          value={nodes.length}
-          hint={t(`Toplam ${allNodes.length} kayıtlı varlık`, `Out of ${allNodes.length} registered assets`)}
-          tone="teal"
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <circle cx="6" cy="6" r="3" />
-              <circle cx="18" cy="6" r="3" />
-              <circle cx="12" cy="18" r="3" />
-              <path d="M8.5 7.5L10.5 15.5M15.5 7.5L13.5 15.5M9 6h6" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Gözlemlenen İletişim Akışı", "Observed Network Flows")}
-          value={edges.length}
-          hint={t(`${protocols.length} farklı protokol`, `${protocols.length} distinct protocols`)}
-          tone="navy"
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Onaylı Baseline Akışları", "Approved Baseline Flows")}
-          value={approvedCount}
-          hint={
-            edges.length > 0
-              ? t(
-                  `%${Math.round((approvedCount / edges.length) * 100)} baseline uyumu`,
-                  `${Math.round((approvedCount / edges.length) * 100)}% baseline compliance`,
-                )
-              : t("Henüz akış yok", "No flows yet")
-          }
-          tone="emerald"
-          badge={
-            edges.length - approvedCount > 0
-              ? {
-                  text: t(`${edges.length - approvedCount} İncelemede`, `${edges.length - approvedCount} Pending`),
-                  tone: "amber",
-                }
-              : { text: t("Tam Onaylı", "All Approved"), tone: "emerald" }
-          }
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M9 12l2 2 4-4" />
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Bölgeler Arası Geçiş", "Cross-Zone Flows")}
-          value={crossZoneCount}
-          hint={t("Farklı güvenlik bölgeleri arası", "Across different security zones")}
-          tone={crossZoneCount > 0 ? "amber" : "teal"}
-          badge={
-            crossZoneCount > 0
-              ? { text: t("Segmentasyon İncele", "Review Segmentation"), tone: "amber" }
-              : { text: t("İzole", "Isolated"), tone: "teal" }
-          }
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-              <line x1="12" y1="9" x2="12" y2="13" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-          }
-        />
+    <Modal open={firewallOpen} onClose={() => setFirewallOpen(false)} label={firewallTitle} className="max-w-3xl">
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">{firewallTitle}</h2><Button variant="ghost" onClick={() => setFirewallOpen(false)}>{t("Kapat", "Close")}</Button></div>
+        <Select label={t("Biçim", "Format")} value={vendor} onChange={event => { setVendor(event.currentTarget.value as FirewallVendor); setCopied(false); }}>
+          <option value="fortigate">FortiGate / FortiOS</option><option value="paloalto">Palo Alto PAN-OS</option><option value="cisco">Cisco Industrial ACL</option><option value="nftables">Linux nftables</option>
+        </Select>
+        <p className="text-xs text-fg-secondary">{t("Önizleme için kalıcı onay, sensör kaynağı ve doğrulanabilir TCP uç bilgisi gerekir.", "Preview requires explicit approval, sensor provenance and recorded TCP endpoint evidence.")}</p>
+        <ErrorBox error={policyGraph.error} />
+        <pre className="max-h-[45dvh] overflow-auto rounded bg-fg-bg p-3 font-mono text-xs">{policyGraph.isLoading ? "…" : policy}</pre>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={!policyCount} onClick={() => { void navigator.clipboard.writeText(policy).then(() => setCopied(true), () => setCopied(false)); }}>{copied ? t("Kopyalandı", "Copied") : t("Kopyala", "Copy")}</Button>
+          <Button variant="secondary" disabled={!policyCount} onClick={() => downloadTextFile(`factoryguard-conduit-${vendor}.${firewallFormats[vendor]}`, policy)}>{t("İndir", "Download")}</Button>
+        </div>
       </div>
-
-      {baselineNotice && (
-        <div className="flex items-center justify-between rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
-          <span>✓ {baselineNotice}</span>
-          <button
-            type="button"
-            onClick={() => setBaselineNotice(null)}
-            className="font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
-          >
-            {t("Kapat", "Dismiss")}
-          </button>
-        </div>
-      )}
-
-      {/* IEC 62443 Otomatik Güvenlik Duvarı & Conduit Kural Üretici Paneli */}
-      {fwOpen && (
-        <Card
-          title={t(
-            "IEC 62443 Otomatik Güvenlik Duvarı & Conduit Kural Üretici",
-            "IEC 62443 Automated Firewall & Conduit Policy Generator",
-          )}
-          subtitle={t(
-            "Onaylı baseline iletişim akışlarından endüstriyel güvenlik duvarları için sıfır-güven (zero-trust) izin listesi üretir",
-            "Generates zero-trust allowlist rules for industrial firewalls from approved baseline communication flows",
-          )}
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: "fortigate", label: "FortiGate / FortiOS" },
-                  { id: "paloalto", label: "Palo Alto PAN-OS" },
-                  { id: "cisco", label: "Cisco Industrial ACL" },
-                  { id: "nftables", label: "Linux nftables" },
-                ] as const
-              ).map((v) => (
-                <Button
-                  key={v.id}
-                  size="sm"
-                  variant={fwVendor === v.id ? "primary" : "secondary"}
-                  onClick={() => setFwVendor(v.id)}
-                >
-                  {v.label}
-                </Button>
-              ))}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={approvedCount === 0}
-                onClick={handleCopyFirewallRules}
-              >
-                {fwCopied ? t("✓ Kopyalandı", "✓ Copied") : t("Kuralları Kopyala", "Copy Rules")}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={approvedCount === 0}
-                onClick={handleDownloadFirewallRules}
-              >
-                {t("↓ Kural Dosyasını İndir", "↓ Download Config")}
-              </Button>
-            </div>
-          }
-        >
-          {approvedCount === 0 && (
-            <div className="mb-3 rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
-              <strong>{t("Sıfır-Güven Kilidi Aktif:", "Zero-Trust Safety Lock Active:")}</strong>{" "}
-              {t(
-                "Henüz baseline olarak onaylanmış hiçbir iletişim akışı yok. Doğrulanmamış veya kötü niyetli trafiğin yanlışlıkla izin listesine alınmasını önlemek için önce bilinen güvenli akışları onaylayın.",
-                "There are currently 0 baseline-approved flows. Approve verified OT flows before generating allowlist firewall rules to avoid allowlisting unauthorized traffic.",
-              )}
-            </div>
-          )}
-          <pre className="max-h-64 overflow-auto rounded-[6px] border border-[#1E293B] bg-[#070B14] p-4 font-mono text-xs leading-relaxed text-sky-300 select-all">
-            {generatedFirewallConfig}
-          </pre>
-        </Card>
-      )}
-
-      <ErrorBox error={graphQuery.error || approveAllMut.error || approveSingleMut.error} />
-
-      {/* React Flow (@xyflow/react) İnteraktif Topoloji Haritası */}
-      <Card
-        title={t(
-          "ISA-95 / Purdue Katmanlı İnteraktif Topoloji Motoru (React Flow)",
-          "ISA-95 / Purdue Layered Interactive Topology Engine (React Flow)",
-        )}
-        subtitle={t(
-          "Bir PLC/SCADA düğümüne tıklayarak Etki Alanı (Blast Radius) odaklanma modunu ve sağdan kayan inceleme çekmecesini açın",
-          "Click any PLC/SCADA node card to trigger Blast Radius focus mode and open the slide-over inspection drawer",
-        )}
-        noPadding
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Yerleşim Modu Seçici */}
-            <div className="flex h-9 items-center rounded-[6px] border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 text-xs dark:border-[#2A364F] dark:bg-[#161F30]">
-              {(
-                [
-                  { id: "purdue", label: t("Purdue Katmanları", "Purdue Layers") },
-                  { id: "hub", label: t("Merkez Hub", "Center Hub") },
-                  { id: "ring", label: t("Halka", "Ring") },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setLayoutMode(m.id)}
-                  className={`h-full cursor-pointer rounded-[4px] px-2.5 text-xs font-semibold transition ${
-                    layoutMode === m.id
-                      ? "bg-[#2563EB] text-white shadow-xs"
-                      : "text-[#64748B] hover:text-[#1C2434] dark:text-[#94A3B8] dark:hover:text-white"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            <Button
-              size="sm"
-              variant={showEdgeLabels ? "outline" : "secondary"}
-              onClick={() => setShowEdgeLabels((v) => !v)}
-            >
-              {showEdgeLabels ? t("Etiketler: Açık", "Labels: On") : t("Etiketler: Kapalı", "Labels: Off")}
-            </Button>
-
-            <div className="w-44">
-              <Input
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={t("IP, cihaz, protokol...", "IP, device, protocol...")}
-              />
-            </div>
-            <div className="w-40">
-              <Select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-                <option value="">{t("Tüm Fabrikalar", "All Sites")}</option>
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="w-38">
-              <Select value={protocolFilter} onChange={(e) => setProtocolFilter(e.target.value)}>
-                <option value="">{t("Tüm Protokoller", "All Protocols")}</option>
-                {protocols.map((p) => (
-                  <option key={p} value={p}>
-                    {p.replace(/\?+$/, "").toUpperCase()}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-        }
-      >
-        {/* Blast Radius (Etki Alanı Odaklanma Modu) Aktif Banner'ı */}
-        {selectedNode && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-500/30 bg-sky-500/10 px-6 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Badge tone="teal" dot>
-                {t("🎯 BLAST RADIUS (ETKİ ALANI) ODAKLANMA MODU", "🎯 BLAST RADIUS FOCUS MODE")}
-              </Badge>
-              <span className="font-bold text-[#1C2434]">{selectedNode.label}</span>
-              <span className="font-mono font-bold text-sky-500 tabular-nums">
-                ({selectedNode.ip_address ?? "—"})
-              </span>
-              <span className="text-[#64748B]">
-                ·{" "}
-                {t(
-                  `${Math.max(0, blastNeighborIds.size - 1)} doğrudan bağlı komşu cihaz · ${selectedNodeEdges.length} aktif akış`,
-                  `${Math.max(0, blastNeighborIds.size - 1)} directly connected neighbor nodes · ${selectedNodeEdges.length} active flows`,
-                )}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => setDrawerOpen(true)}>
-                {t("Yan Çekmecede İncele (Sheet)", "Inspect in Slide-Over Sheet")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => setSelectedNodeId(null)}>
-                {t("Odaklanmayı Kapat (Tüm Ağ)", "Exit Focus (Show All)")}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <div className="relative h-[620px] w-full bg-[#F1F5F9] dark:bg-[#070B14]">
-          {graphQuery.isLoading ? (
-            <div className="p-6">
-              <Empty>{t("Topoloji haritası yükleniyor…", "Loading topology map…")}</Empty>
-            </div>
-          ) : edges.length === 0 ? (
-            <div className="p-6">
-              <Empty>
-                {t(
-                  "Seçili filtrelere uygun gözlemlenen iletişim ilişkisi bulunmuyor.",
-                  "No observed communication flows match the selected filters.",
-                )}
-              </Empty>
-            </div>
-          ) : (
-            <ReactFlow
-              nodes={rfNodes}
-              edges={rfEdges}
-              nodeTypes={NODE_TYPES}
-              fitView
-              fitViewOptions={{ padding: 0.14 }}
-              minZoom={0.35}
-              maxZoom={2.2}
-              onNodeClick={(_, clickedNode) => {
-                if (clickedNode.id.startsWith("lane-")) return;
-                setSelectedNodeId((prev) => {
-                  const next = prev === clickedNode.id ? null : clickedNode.id;
-                  if (next) setDrawerOpen(true);
-                  return next;
-                });
-              }}
-              onPaneClick={() => setSelectedNodeId(null)}
-            >
-              <Background
-                variant={BackgroundVariant.Dots}
-                gap={20}
-                size={1.2}
-                color={isDark ? "#1E293B" : "#CBD5E1"}
-              />
-              <Controls position="top-right" showInteractive={false} />
-              <MiniMap
-                position="bottom-left"
-                pannable
-                zoomable
-                style={{
-                  backgroundColor: isDark ? "#0B1120" : "#FFFFFF",
-                  border: isDark ? "1px solid #1E293B" : "1px solid #CBD5E1",
-                  borderRadius: 6,
-                }}
-                maskColor={isDark ? "rgba(7, 11, 20, 0.72)" : "rgba(241, 245, 249, 0.72)"}
-                nodeColor={(n) => {
-                  if (n.id.startsWith("lane-")) return "transparent";
-                  const d = n.data as unknown as IndustrialDeviceNodeData | undefined;
-                  const g = d?.node;
-                  if (!g) return "#38BDF8";
-                  if (g.criticality === "critical" || g.criticality === "high") return "#EF4444";
-                  return g.is_verified ? "#10B981" : "#F59E0B";
-                }}
-              />
-            </ReactFlow>
-          )}
-        </div>
-
-        {/* Alt Anlamsal Lejant Çubuğu */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] bg-white px-6 py-3 text-xs text-[#64748B] dark:border-[#1E293B] dark:bg-[#111827]">
-          <div className="flex flex-wrap items-center gap-5">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#10B981]" />
-              {t("Doğrulanmış / Baseline Akışı (#10B981)", "Verified / Baseline Flow (#10B981)")}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
-              {t("Doğrulanmamış Yeni Varlık (#F59E0B)", "Unverified New Asset (#F59E0B)")}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-0.5 w-5 border-b-2 border-dashed border-[#EF4444]" />
-              {t("Kritik / Bölgeler Arası Yetkisiz Trafik (#EF4444)", "Critical / Unauthorized Cross-Zone (#EF4444)")}
-            </span>
-          </div>
-          <span className="font-mono text-[11px] text-[#64748B]">
-            {t(
-              "İpucu: Düğümleri fareyle sürükleyebilir, tekerlekle yakınlaştırabilir ve tıklayarak Blast Radius modunu açabilirsiniz.",
-              "Tip: Drag node cards, scroll to zoom, and click any device to activate Blast Radius focus mode.",
-            )}
-          </span>
-        </div>
-      </Card>
-
-      {/* Sağdan Kayarak Açılan Düğüm & Blast Radius İnceleme Çekmecesi (SlideOverDrawer) */}
-      <SlideOverDrawer
-        open={Boolean(selectedNode && drawerOpen)}
-        onClose={() => setDrawerOpen(false)}
-        title={selectedNode?.label ?? t("Düğüm Detayı", "Node Detail")}
-        subtitle={`${selectedNode ? ASSET_TYPE_LABEL[selectedNode.asset_type] : ""} · Purdue ${
-          selectedNode ? inferPurdueTier(selectedNode) : "L1"
-        } · ${selectedNode?.ip_address ?? "—"}`}
-        badge={
-          selectedNode ? <CriticalityBadge value={selectedNode.criticality} /> : undefined
-        }
-        footer={
-          selectedNode && (
-            <>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  setSelectedNodeId(null);
-                }}
-              >
-                {t("Blast Radius Modundan Çık", "Clear Blast Radius")}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => navigate(`/assets/${selectedNode.id}`)}
-              >
-                {t("Tam Cihaz & CAD Konsoluna Git →", "Open Full Device & CAD Console →")}
-              </Button>
-            </>
-          )
-        }
-      >
-        {selectedNode && (
-          <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-[#1E293B] dark:bg-[#161F30]">
-                <div className="font-mono text-[10px] text-[#64748B] uppercase">
-                  {t("IP ADRESİ", "IP ADDRESS")}
-                </div>
-                <div className="mt-1 flex items-center gap-1.5 font-mono text-sm font-bold text-[#1C2434] tabular-nums">
-                  <span>{selectedNode.ip_address ?? "—"}</span>
-                  <CopyButton
-                    value={selectedNode.ip_address}
-                    label={t("IP adresini kopyala", "Copy IP address")}
-                  />
-                </div>
-              </div>
-              <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-[#1E293B] dark:bg-[#161F30]">
-                <div className="font-mono text-[10px] text-[#64748B] uppercase">
-                  {t("KOMŞU DÜĞÜM (BLAST)", "BLAST NEIGHBORS")}
-                </div>
-                <div className="mt-1 font-mono text-sm font-bold text-sky-500 tabular-nums">
-                  {Math.max(0, blastNeighborIds.size - 1)} {t("cihaz", "nodes")}
-                </div>
-              </div>
-              <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 dark:border-[#1E293B] dark:bg-[#161F30]">
-                <div className="font-mono text-[10px] text-[#64748B] uppercase">
-                  {t("BAĞLI AKIŞLAR", "CONNECTED FLOWS")}
-                </div>
-                <div className="mt-1 font-mono text-sm font-bold text-[#1C2434] tabular-nums">
-                  {selectedNodeEdges.length}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[8px] border border-[#E2E8F0] bg-white dark:border-[#1E293B] dark:bg-[#111827]">
-              <div className="border-b border-[#E2E8F0] px-4 py-2.5 font-semibold text-[#1C2434] dark:border-[#1E293B]">
-                {t(
-                  "Doğrudan İletişim Akışları (Etki Alanı Bağlantıları)",
-                  "Direct Communication Flows (Blast Radius Links)",
-                )}
-              </div>
-              <div className="divide-y divide-[#E2E8F0] dark:divide-[#1E293B]">
-                {selectedNodeEdges.map((e) => {
-                  const isOutbound = e.source_asset_id === selectedNode.id;
-                  const peerLabel = isOutbound ? e.target_label : e.source_label;
-                  const peerIp = isOutbound ? e.target_ip : e.source_ip;
-                  const peerId = isOutbound ? e.target_asset_id : e.source_asset_id;
-                  return (
-                    <div
-                      key={e.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold text-sky-500">
-                            {isOutbound ? "→ GİDEN" : "← GELEN"}
-                          </span>
-                          <Link
-                            to={`/assets/${peerId}`}
-                            className="font-semibold text-[#1C2434] hover:underline"
-                          >
-                            {peerLabel}
-                          </Link>
-                          <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                            ({peerIp ?? "—"})
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-2">
-                          <ProtocolBadge
-                            protocol={e.protocol}
-                            confidence={e.protocol_confidence}
-                          />
-                          {e.target_port !== null && (
-                            <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                              :{e.target_port}
-                            </span>
-                          )}
-                          {e.cross_zone && (
-                            <Badge tone="red">{t("Bölgeler Arası", "Cross-Zone")}</Badge>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {e.is_baseline_approved ? (
-                          <Badge tone="emerald" dot>
-                            {t("Baseline Onaylı", "Baseline Approved")}
-                          </Badge>
-                        ) : canEditAssets ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={approveSingleMut.isPending}
-                            onClick={() => approveSingleMut.mutate(e.id)}
-                          >
-                            {t("✓ Baseline Onayla", "✓ Approve Baseline")}
-                          </Button>
-                        ) : (
-                          <Badge tone="amber">{t("Onaysız", "Unapproved")}</Badge>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-      </SlideOverDrawer>
-
-      {/* İletişim Akışları Tablosu */}
-      <Card
-        title={t(
-          `Gözlemlenen İletişim Akışları (${
-            selectedNode ? selectedNodeEdges.length : edges.length
-          })`,
-          `Observed Communication Flows (${
-            selectedNode ? selectedNodeEdges.length : edges.length
-          })`,
-        )}
-        subtitle={
-          selectedNode
-            ? t(
-                `Yalnızca "${selectedNode.label}" cihazının etki alanındaki (Blast Radius) iletişim akışları gösteriliyor`,
-                `Showing communication flows within the Blast Radius of "${selectedNode.label}"`,
-              )
-            : t(
-                "Kaynak ve hedef cihazlar arasındaki protokol, port, güven düzeyi ve baseline onay durumu",
-                "Protocol, port, confidence level and baseline approval status between source and target devices",
-              )
-        }
-        noPadding
-      >
-        {(selectedNode ? selectedNodeEdges : edges).length === 0 ? (
-          <div className="p-6">
-            <Empty>{t("Kayıt yok.", "No records.")}</Empty>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                <tr>
-                  <th className="px-5 py-3">{t("Kaynak Varlık", "Source Asset")}</th>
-                  <th className="px-4 py-3">{t("Hedef Varlık", "Target Asset")}</th>
-                  <th className="px-4 py-3">{t("Protokol / Port", "Protocol / Port")}</th>
-                  <th className="px-4 py-3">{t("Güven & Bölge", "Confidence & Zone")}</th>
-                  <th className="px-4 py-3">{t("Baseline Durumu", "Baseline Status")}</th>
-                  <th className="px-4 py-3">{t("Bağlantı", "Connections")}</th>
-                  <th className="px-4 py-3">{t("Son Görülme", "Last Seen")}</th>
-                  {canEditAssets && <th className="px-5 py-3 text-right">{t("İşlem", "Action")}</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {(selectedNode ? selectedNodeEdges : edges).map((e) => {
-                  const dstNode = nodes.find((n) => n.id === e.target_asset_id);
-                  return (
-                    <tr key={e.id} className="hover:bg-[#F8FAFC]">
-                      <td className="px-5 py-3">
-                        <Link
-                          to={`/assets/${e.source_asset_id}`}
-                          className="font-semibold text-[#1C2434] hover:text-sky-500"
-                        >
-                          {e.source_label}
-                        </Link>
-                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {e.source_ip ?? "—"} · {ASSET_TYPE_LABEL[e.source_type] ?? e.source_type}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            to={`/assets/${e.target_asset_id}`}
-                            className="font-semibold text-[#1C2434] hover:text-sky-500"
-                          >
-                            {e.target_label}
-                          </Link>
-                          {dstNode && <CriticalityBadge value={dstNode.criticality} />}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {e.target_ip ?? "—"}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <ProtocolBadge protocol={e.protocol} confidence={e.protocol_confidence} />
-                          {e.target_port !== null && (
-                            <span className="font-mono text-xs text-slate-600 tabular-nums">
-                              :{e.target_port}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={e.protocol_confidence === "observed" ? "teal" : "slate"}>
-                            {e.protocol_confidence === "observed"
-                              ? t("DPI Doğrulandı", "DPI Verified")
-                              : e.protocol_confidence === "port_hint"
-                                ? t("Port Tahmini", "Port Hint")
-                                : t("Taşıma", "Transport")}
-                          </Badge>
-                          {e.cross_zone && <Badge tone="red">{t("Bölgeler Arası", "Cross-Zone")}</Badge>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {e.is_baseline_approved ? (
-                          <Badge tone="emerald" dot>
-                            {t("Baseline Onaylı", "Baseline Approved")}
-                          </Badge>
-                        ) : (
-                          <Badge tone="amber" dot>
-                            {t("İnceleme Bekliyor", "Pending Review")}
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono font-bold text-[#1C2434] tabular-nums">
-                        {e.connection_count}
-                      </td>
-                      <td className="px-4 py-3 font-mono whitespace-nowrap text-slate-500 tabular-nums">
-                        {formatDate(e.last_seen_at)}
-                      </td>
-                      {canEditAssets && (
-                        <td className="px-5 py-3 text-right whitespace-nowrap">
-                          {!e.is_baseline_approved ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={approveSingleMut.isPending}
-                              onClick={() => approveSingleMut.mutate(e.id)}
-                            >
-                              {t("Onayla", "Approve")}
-                            </Button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">{t("Onaylandı", "Approved")}</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-    </div>
-  );
+    </Modal>
+  </div>;
 }

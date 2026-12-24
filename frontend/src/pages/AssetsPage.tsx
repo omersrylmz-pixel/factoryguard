@@ -1,49 +1,58 @@
+import { useDemoPresence, useEvidenceScope } from "../hooks/useEvidenceScope";
+import { OperationalEmpty } from "../components/OperationalEmpty";
+import type { AssetPage } from "../types/api";
+import type { EvidenceScope } from "../types/api";
+import { evidenceScopeLabel, evidenceScopes } from "../utils/telemetryStatus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { DeviceHardwareChassisCard, DeviceHardwareThumb } from "../components/deviceVisuals";
-import { DecryptedText } from "../components/reactBits";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { DeviceTypeOptions } from "../components/DeviceTypeOptions";
+import { deviceTypeLabel } from "../components/assetTaxonomy";
+import { assetName, classificationReason, currentAssetFindings, deviceEvidenceScope, fieldStatus, inventoryApproval, localAssetMatch } from "../components/assetRecords";
+import { AssetGeneral, PlainSeverity } from "../components/AssetDossier";
+import { DeviceHardwareThumb } from "../components/deviceVisuals";
+import { DataTable, LoadingSkeleton, Tabs } from "../components/foundation";
 import {
-  ASSET_TYPE_LABEL,
-  Badge,
   Button,
   Card,
   CopyButton,
   CRITICALITY_LABEL,
-  CriticalityBadge,
   Empty,
   ErrorBox,
   Field,
   Input,
   PageHeader,
-  ProtocolBadge,
   Select,
   SlideOverDrawer,
-  StatCard,
   formatDate,
 } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
 import { api, apiDownload } from "../services/api";
 import { downloadJsonFile } from "../utils/download";
+import "./assets-workspace.css";
 import type {
-  Asset,
   AssetBulkVerifyResult,
   AssetDetail,
-  AssetType,
   Criticality,
   CsvImportResult,
-  Page,
   Site,
   Zone,
 } from "../types/api";
 
 export default function AssetsPage() {
-  const { activeOrg, canEditAssets } = useAuth();
+  const auth = useAuth();
+  return <InventoryWorkspace key={auth.activeOrg?.id} auth={auth} />;
+}
+
+function InventoryWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
+  const { activeOrg, canEditAssets } = auth;
   const { t } = useLang();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { key: navigationKey, state: navigationState } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const linkedQuery = searchParams.get("q") ?? "";
 
   const [activeTab, setActiveTab] = useState<"inventory" | "zones">("inventory");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -53,15 +62,28 @@ export default function AssetsPage() {
 
   // Filtreler
   const [siteFilterId, setSiteFilterId] = useState(searchParams.get("site_id") ?? "");
-  const [q, setQ] = useState(searchParams.get("q") ?? "");
+  const { scope, selectScope } = useEvidenceScope();
+  const [q, setQ] = useState(linkedQuery);
   const [ip, setIp] = useState("");
   const [mac, setMac] = useState("");
-  const [assetType, setAssetType] = useState(searchParams.get("asset_type") ?? "");
+  const [assetType, setAssetType] = useState(searchParams.get("device_type") ?? searchParams.get("asset_type") ?? "");
+  const [legacyTypeFilter, setLegacyTypeFilter] = useState(searchParams.has("asset_type") && !searchParams.has("device_type"));
   const [vendor, setVendor] = useState(searchParams.get("vendor") ?? "");
+  const [modelFilter, setModelFilter] = useState("");
+  const [protocolFilter, setProtocolFilter] = useState("");
+  const [typeStatus, setTypeStatus] = useState("");
   const [zoneId, setZoneId] = useState(searchParams.get("zone_id") ?? "");
   const [criticality, setCriticality] = useState("");
   const [verified, setVerified] = useState(searchParams.get("verified") ?? "");
   const [showFilters, setShowFilters] = useState(false);
+
+  useEffect(() => {
+    if (!navigationState?.globalSearch) return;
+    setQ(linkedQuery);
+    setSelectedIds([]);
+    setPageIdx(1);
+    setActiveTab("inventory");
+  }, [navigationKey, navigationState, linkedQuery]);
 
   const sitesQuery = useQuery({
     queryKey: ["sites", activeOrg?.id],
@@ -81,25 +103,54 @@ export default function AssetsPage() {
   if (q.trim()) params.set("q", q.trim());
   if (ip.trim()) params.set("ip", ip.trim());
   if (mac.trim()) params.set("mac", mac.trim());
-  if (assetType) params.set("asset_type", assetType);
+  if (assetType) params.set(legacyTypeFilter ? "asset_type" : "device_type", assetType);
   if (vendor.trim()) params.set("vendor", vendor.trim());
   if (zoneId) params.set("zone_id", zoneId);
   if (criticality) params.set("criticality", criticality);
   if (verified !== "") params.set("is_verified", verified);
+  const clientFilters = { model: modelFilter, protocol: protocolFilter, typeStatus };
+  const localFiltering = Boolean(modelFilter.trim() || protocolFilter.trim() || typeStatus);
+  const filteredInventory = Boolean(params.size || localFiltering);
+  if (scope !== "all") params.set("scope", scope);
+  const scopedParams = params.toString();
   params.set("limit", String(rowsPerPage));
   params.set("offset", String(serverOffset));
 
   const assetsQuery = useQuery({
-    queryKey: ["assets", activeOrg?.id, params.toString()],
-    queryFn: () => api<Page<Asset>>(`/assets?${params.toString()}`),
+    queryKey: ["assets", activeOrg?.id, localFiltering ? "complete-inventory" : "page", localFiltering ? scopedParams : params.toString()],
+    queryFn: async ({ signal }) => {
+      if (!localFiltering) return api<AssetPage>(`/assets?${params.toString()}`);
+      const batch = new URLSearchParams(scopedParams);
+      batch.set("limit", "200");
+      const first = await api<AssetPage>(`/assets?${batch}`);
+      const items = [...first.items];
+      for (let offset = 200; offset < first.total; offset += 200) {
+        signal.throwIfAborted();
+        batch.set("offset", String(offset));
+        items.push(...(await api<AssetPage>(`/assets?${batch}`)).items);
+      }
+      return { ...first, items: [...new Map(items.map(item => [item.id, item])).values()] };
+    },
     enabled: !!activeOrg,
   });
+  const organizationCount = useQuery({
+    queryKey: ["assets", activeOrg?.id, "inventory-count", scope],
+    queryFn: () => api<AssetPage>(`/assets?limit=1&scope=${scope}`),
+    enabled: !!activeOrg && filteredInventory,
+  });
+
+  useEffect(() => {
+    setSelectedIds([]);
+    setPageIdx(1);
+  }, [scopedParams, modelFilter, protocolFilter, typeStatus]);
 
   const drawerAssetQuery = useQuery({
     queryKey: ["asset", activeOrg?.id, drawerAssetId],
     queryFn: () => api<AssetDetail>(`/assets/${drawerAssetId}`),
     enabled: !!activeOrg && !!drawerAssetId,
   });
+  const drawerScope = scope === "all" && drawerAssetQuery.data ? deviceEvidenceScope(drawerAssetQuery.data) : scope;
+  const drawerFindings = currentAssetFindings(drawerAssetQuery.data?.risk_findings ?? [], drawerScope);
 
   // CSV İçe Aktarma
   const [showImport, setShowImport] = useState(false);
@@ -122,8 +173,9 @@ export default function AssetsPage() {
       api<AssetBulkVerifyResult>("/assets/bulk-verify", {
         method: "POST",
         body: {
-          ...(ids && ids.length > 0 ? { asset_ids: ids } : {}),
+          ...(ids ? { asset_ids: ids } : {}),
           ...(zoneId ? { zone_id: zoneId } : {}),
+          ...(siteFilterId ? { site_id: siteFilterId } : {}),
         },
       }),
     onSuccess: async (res) => {
@@ -143,16 +195,17 @@ export default function AssetsPage() {
 
   const sites = sitesQuery.data ?? [];
   const zones = zonesQuery.data ?? [];
-  const assets = assetsQuery.data?.items ?? [];
-  const total = assetsQuery.data?.total ?? 0;
+  const matching = (assetsQuery.isError ? [] : assetsQuery.data?.items ?? []).filter(asset => !localFiltering || localAssetMatch(asset, clientFilters));
+  const assets = localFiltering ? matching.slice(serverOffset, serverOffset + rowsPerPage) : matching;
+  const total = localFiltering ? matching.length : assetsQuery.data?.total ?? 0;
   const effectiveSiteId = importSiteId || sites[0]?.id || "";
 
-  const verifiedCount = assets.filter((a) => a.is_verified).length;
-  const unverifiedCount = assets.length - verifiedCount;
-  const otDeviceCount = assets.filter(
-    (a) => (a.observed_protocols ?? []).length > 0 || ["plc", "hmi", "scada_server"].includes(a.asset_type),
-  ).length;
-  const highCritAssets = assets.filter((a) => a.criticality === "critical" || a.criticality === "high").length;
+  const counts = assetsQuery.isError ? undefined : assetsQuery.data?.counts;
+  const unfilteredInventory = filteredInventory ? organizationCount : assetsQuery;
+  const operationalEmpty = scope === "sensor" && unfilteredInventory.isSuccess && unfilteredInventory.data.total === 0;
+  const hasDemo = useDemoPresence(activeOrg?.id, "assets", operationalEmpty);
+  const totalInventory = filteredInventory ? organizationCount.data?.total : counts?.total;
+  const filteredPageIds = assets.filter(asset => !asset.is_verified).map(asset => asset.id);
 
   // Sunucu Taraflı SQL Sayfalama (Server-Side Pagination)
   const totalPages = Math.max(1, Math.ceil(total / rowsPerPage));
@@ -187,7 +240,7 @@ export default function AssetsPage() {
   if (assetType) {
     activeFilterChips.push({
       key: "type",
-      label: `${t("Tür", "Type")}: ${ASSET_TYPE_LABEL[assetType as AssetType]}`,
+      label: `${t("Tür", "Type")}: ${deviceTypeLabel(assetType, t)}`,
       clear: () => setAssetType(""),
     });
   }
@@ -223,6 +276,16 @@ export default function AssetsPage() {
     });
   }
 
+  for (const [key, value, label, clear] of [
+    ["ip", ip, "IP", () => setIp("")], ["mac", mac, "MAC", () => setMac("")],
+    ["model", modelFilter, t("Model", "Model"), () => setModelFilter("")],
+    ["protocol", protocolFilter, t("Protokol", "Protocol"), () => setProtocolFilter("")],
+    ["typeStatus", typeStatus, t("Tür teyidi", "Type confirmation"), () => setTypeStatus("")],
+  ] as const) {
+    if (value.trim()) activeFilterChips.push({ key, label: `${label} · ${key === "typeStatus"
+      ? value === "unknown" ? t("Kayıt yok", "No record") : fieldStatus(value as "verified" | "unverified" | "inferred", t) : value}`, clear });
+  }
+
   function handleImport(e: FormEvent) {
     e.preventDefault();
     if (!effectiveSiteId || !csvContent.trim()) return;
@@ -233,18 +296,13 @@ export default function AssetsPage() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  function shortPurdue(raw?: string): string {
-    if (!raw) return "L1/L2";
-    const m = raw.match(/L\d(?:\s*\/\s*L\d)?/i);
-    return m ? m[0].replace(/\s+/g, "").toUpperCase() : "L1/L2";
-  }
-
   function handleExportFilteredJson() {
     if (assets.length === 0) return;
     const payload = {
       exported_at: new Date().toISOString(),
       organization: activeOrg?.name ?? null,
-      total_filtered: assets.length,
+      total_filtered: total,
+      exported_page_items: assets.length,
       assets: assets.map((a) => ({
         id: a.id,
         name: a.name,
@@ -252,6 +310,9 @@ export default function AssetsPage() {
         ip_address: a.ip_address,
         mac_address: a.mac_address,
         asset_type: a.asset_type,
+        device_type: a.device_type,
+        form_factor: a.form_factor,
+        field_evidence: a.field_evidence,
         purdue_level: a.purdue_level,
         vendor: a.vendor,
         model: a.model,
@@ -267,14 +328,11 @@ export default function AssetsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="fg-asset-workspace fg-asset-inventory space-y-4">
       <PageHeader
-        title={t("Cihaz Envanteri", "Device Inventory")}
-        subtitle={t(
-          "Pasif trafik gözlemiyle keşfedilen veya CSV ile içe aktarılan merkezi endüstriyel varlıklar",
-          "Centralized industrial assets discovered via passive traffic or imported from CSV",
-        )}
-        breadcrumb={t("Cihaz Envanteri", "Device Inventory")}
+        title={t("Cihaz envanteri", "Device inventory")}
+        subtitle={totalInventory == null || assetsQuery.isError ? "—" :
+          t(`${assets.length} görüntülenen / ${totalInventory} toplam cihaz`, `${assets.length} displayed / ${totalInventory} total devices`)}
         actions={
           <>
             <Button
@@ -282,13 +340,13 @@ export default function AssetsPage() {
               disabled={assets.length === 0}
               onClick={handleExportFilteredJson}
             >
-              {t("↓ JSON Dışa Aktar", "↓ Export JSON")}
+              {t("↓ Bu Sayfa JSON", "↓ Export Page JSON")}
             </Button>
             <Button
               variant="secondary"
-              onClick={() => void apiDownload("/reports/inventory?format=csv", "factoryguard-inventory.csv")}
+              onClick={() => void apiDownload("/reports/inventory?format=csv&include_intelligence=true", "factoryguard-inventory.csv")}
             >
-              {t("↓ CSV Dışa Aktar", "↓ Export CSV")}
+              {t("↓ Tüm Envanter CSV", "↓ All Inventory CSV")}
             </Button>
             {canEditAssets && (
               <Button variant="primary" onClick={() => setShowImport((v) => !v)}>
@@ -300,65 +358,6 @@ export default function AssetsPage() {
           </>
         }
       />
-
-      {/* TailAdmin 4 Sütunlu Envanter Özeti (Tek sayı değeri, eşit yükseklik) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label={t("Toplam Envanter Varlığı", "Total Inventory Assets")}
-          value={total}
-          badge={t(`${sites.length} Fabrika`, `${sites.length} Sites`)}
-          badgeTone="teal"
-          subtext={t(`${zones.length} güvenlik bölgesi`, `${zones.length} security zones`)}
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="2" y="4" width="20" height="6" rx="1.5" />
-              <rect x="2" y="14" width="20" height="6" rx="1.5" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Endüstriyel OT Cihazı", "Industrial OT Devices")}
-          value={otDeviceCount}
-          badge={t("OT Protokolleri", "OT Protocols")}
-          badgeTone="teal"
-          subtext="Modbus · S7comm · ENIP · OPC UA"
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Doğrulanmış Varlıklar", "Verified Assets")}
-          value={verifiedCount}
-          badge={t(
-            `%${total > 0 ? Math.round((verifiedCount / total) * 100) : 0} Tamamlandı`,
-            `${total > 0 ? Math.round((verifiedCount / total) * 100) : 0}% Complete`,
-          )}
-          badgeTone="emerald"
-          subtext={t("Envanter onayı tamamlananlar", "Confirmed in inventory baseline")}
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-              <polyline points="22 4 12 14.01 9 11.01" />
-            </svg>
-          }
-        />
-        <StatCard
-          label={t("Doğrulama Bekleyen", "Pending Verification")}
-          value={unverifiedCount}
-          badge={unverifiedCount > 0 ? t("İnceleme Gerekli", "Review Needed") : t("Tamamı Doğrulandı", "All Verified")}
-          badgeTone={unverifiedCount > 0 ? "amber" : "teal"}
-          subtext={t(`${highCritAssets} kritik / yüksek varlık`, `${highCritAssets} critical / high assets`)}
-          icon={
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="8" x2="12" y2="12" />
-              <line x1="12" y1="16" x2="12.01" y2="16" />
-            </svg>
-          }
-        />
-      </div>
 
       {showImport && canEditAssets && (
         <Card
@@ -377,7 +376,7 @@ export default function AssetsPage() {
                 </Select>
               </Field>
               <Field label={t("CSV Dosyası Seç", "Select CSV File")}>
-                <label className="flex h-9 cursor-pointer items-center justify-between rounded-[4px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#1C2434] hover:border-[#0D9488]">
+                <label className="flex h-9 cursor-pointer items-center justify-between rounded-[4px] border border-dashed border-fg-border bg-fg-elevated px-3 text-xs text-fg-text hover:border-fg-accent">
                   <span className="truncate">
                     {csvContent
                       ? t("CSV içeriği yüklendi", "CSV content loaded")
@@ -401,7 +400,7 @@ export default function AssetsPage() {
             <Field label={t("CSV İçeriği", "CSV Content")}>
               <textarea
                 rows={4}
-                className="w-full rounded-[6px] border border-[#CBD5E1] bg-white p-2.5 font-mono text-xs text-[#1C2434] focus:border-[#2563EB] focus:outline-none dark:border-[#2A364F] dark:bg-[#161F30] dark:text-[#F8FAFC] dark:focus:border-[#38BDF8]"
+                className="w-full rounded-[6px] border border-fg-border bg-white p-2.5 font-mono text-xs text-fg-text focus:border-fg-accent focus:outline-none dark:border-[#2A364F] dark:bg-fg-elevated dark:text-fg-text dark:focus:border-fg-accent"
                 placeholder={
                   "name,ip_address,mac_address,hostname,asset_type,vendor,model,firmware_version,zone,criticality,is_verified\nPLC-01,192.168.10.20,00:11:22:33:44:20,plc01,plc,Siemens,S7-1500,V2.9,Line-1,high,true"
                 }
@@ -411,8 +410,8 @@ export default function AssetsPage() {
             </Field>
             <ErrorBox error={importMut.error} />
             {importResult && (
-              <div className="rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
-                <div className="font-semibold text-[#1C2434]">
+              <div className="rounded-[4px] border border-fg-border bg-fg-elevated p-3 text-xs">
+                <div className="font-semibold text-fg-text">
                   {t(
                     `İşlenen: ${importResult.processed_rows} · Yeni: ${importResult.created} · Güncellenen: ${importResult.updated} · Hatalı: ${importResult.errors.length}`,
                     `Processed: ${importResult.processed_rows} · Created: ${importResult.created} · Updated: ${importResult.updated} · Errors: ${importResult.errors.length}`,
@@ -427,36 +426,22 @@ export default function AssetsPage() {
         </Card>
       )}
 
-      {/* TailAdmin 7 Sütunlu Kompakt Envanter Tablo Kartı */}
-      <Card noPadding>
+
+      <section className="fg-asset-inventory-body">
         {/* Üst Sekme ve Filtre Araç Çubuğu */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5">
-          <div className="flex items-center gap-1.5 rounded-[6px] border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 dark:border-[#2A364F] dark:bg-[#161F30]">
-            <button
-              type="button"
-              onClick={() => setActiveTab("inventory")}
-              className={`cursor-pointer rounded-[4px] px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === "inventory"
-                  ? "bg-[#2563EB] text-white shadow-xs"
-                  : "text-[#64748B] hover:text-[#1C2434] dark:text-[#94A3B8] dark:hover:text-white"
-              }`}
-            >
-              {t(`Cihaz Listesi (${total})`, `Device List (${total})`)}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("zones")}
-              className={`cursor-pointer rounded-[4px] px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === "zones"
-                  ? "bg-[#2563EB] text-white shadow-xs"
-                  : "text-[#64748B] hover:text-[#1C2434] dark:text-[#94A3B8] dark:hover:text-white"
-              }`}
-            >
-              {t(`Bölgeler & Purdue (${zones.length})`, `Zones & Purdue (${zones.length})`)}
-            </button>
-          </div>
+        <div className="fg-asset-inventory-tools flex flex-wrap items-center justify-between gap-3 border-b border-fg-border py-3">
+          <Tabs label={t("Envanter görünümü", "Inventory view")} value={activeTab} onChange={setActiveTab}
+            options={[
+              { value: "inventory", label: t(`Cihaz Listesi (${total})`, `Device List (${total})`) },
+              { value: "zones", label: t(`Bölgeler ve Purdue (${zones.length})`, `Zones & Purdue (${zones.length})`) },
+            ]} />
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="w-44 max-w-full">
+              <Select aria-label={t("Veri kapsamı", "Evidence scope")} value={scope} onChange={event => selectScope(event.target.value as EvidenceScope, ["id"])}>
+                {evidenceScopes.map(value => <option key={value} value={value}>{evidenceScopeLabel(value, t)}</option>)}
+              </Select>
+            </div>
             <div className="w-60">
               <Input
                 value={q}
@@ -464,26 +449,31 @@ export default function AssetsPage() {
                   setQ(e.target.value);
                   setPageIdx(1);
                 }}
-                placeholder={t("IP, MAC, üretici, model ara...", "Search IP, MAC, vendor, model...")}
+                aria-label={t("Envanterde ara", "Search inventory")}
+                placeholder={t("Cihaz adı, IP, MAC veya model ara…", "Search name, IP, MAC or model…")}
               />
             </div>
             <Button
               variant={showFilters ? "outline" : "secondary"}
-              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters} aria-controls="fg-inventory-filters" onClick={() => setShowFilters((v) => !v)}
             >
               {t(`Filtreler (${activeFilterChips.length}) ▾`, `Filters (${activeFilterChips.length}) ▾`)}
             </Button>
             {canEditAssets && (
               <Button
                 variant="secondary"
-                disabled={bulkVerifyMut.isPending}
-                onClick={() => bulkVerifyMut.mutate(selectedIds.length > 0 ? selectedIds : undefined)}
+                disabled={bulkVerifyMut.isPending || !counts || counts.unverified === 0
+                  || (selectedIds.length === 0 && filteredInventory && filteredPageIds.length === 0)}
+                onClick={() => bulkVerifyMut.mutate(selectedIds.length > 0 ? selectedIds
+                  : filteredInventory ? filteredPageIds : undefined)}
               >
                 {bulkVerifyMut.isPending
                   ? t("Doğrulanıyor…", "Verifying…")
                   : selectedIds.length > 0
-                    ? t(`✓ Seçili ${selectedIds.length} Cihazı Doğrula`, `✓ Verify ${selectedIds.length} Selected`)
-                    : t("✓ Tümünü Toplu Doğrula", "✓ Bulk Verify All")}
+                    ? t(`Seçili ${selectedIds.length} Cihazı Doğrula`, `Verify ${selectedIds.length} Selected`)
+                    : filteredInventory
+                      ? t("Bu sayfadaki filtreli varlıkları doğrula", "Verify filtered assets on this page")
+                      : t("Organizasyondaki varlıkları doğrula", "Verify all organization assets")}
               </Button>
             )}
           </div>
@@ -491,7 +481,7 @@ export default function AssetsPage() {
 
         {/* Açılır Detaylı Filtre Çekmecesi */}
         {showFilters && (
-          <div className="grid grid-cols-1 gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div id="fg-inventory-filters" className="fg-asset-filter-grid">
             <Field label={t("IP Adresi", "IP Address")}>
               <Input placeholder="192.168.10..." value={ip} onChange={(e) => setIp(e.target.value)} />
             </Field>
@@ -499,13 +489,9 @@ export default function AssetsPage() {
               <Input placeholder="00:1b:1b..." value={mac} onChange={(e) => setMac(e.target.value)} />
             </Field>
             <Field label={t("Cihaz Türü", "Device Type")}>
-              <Select value={assetType} onChange={(e) => setAssetType(e.target.value)}>
+              <Select value={assetType} onChange={(e) => { setLegacyTypeFilter(false); setAssetType(e.target.value); }}>
                 <option value="">{t("Tümü", "All")}</option>
-                {(Object.keys(ASSET_TYPE_LABEL) as AssetType[]).map((typeKey) => (
-                  <option key={typeKey} value={typeKey}>
-                    {ASSET_TYPE_LABEL[typeKey]}
-                  </option>
-                ))}
+                <DeviceTypeOptions />
               </Select>
             </Field>
             <Field label={t("Üretici", "Vendor")}>
@@ -514,35 +500,60 @@ export default function AssetsPage() {
             <Field label={t("Bölge", "Zone")}>
               <Select value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
                 <option value="">{t("Tümü", "All")}</option>
-                {zones.map((z) => (
+                {zones.filter(zone => !siteFilterId || zone.site_id === siteFilterId).map((z) => (
                   <option key={z.id} value={z.id}>
                     {z.name}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label={t("Doğrulama", "Verification")}>
+            <Field label={t("Envanter onayı", "Inventory approval")}>
               <Select value={verified} onChange={(e) => setVerified(e.target.value)}>
                 <option value="">{t("Tümü", "All")}</option>
                 <option value="true">{t("Doğrulanmış", "Verified")}</option>
                 <option value="false">{t("Doğrulanmamış", "Unverified")}</option>
               </Select>
             </Field>
+            <Field label={t("Tesis", "Site")}>
+              <Select value={siteFilterId} onChange={event => { setSiteFilterId(event.target.value); setZoneId(""); }}>
+                <option value="">{t("Tümü", "All")}</option>
+                {sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+              </Select>
+            </Field>
+            <Field label={t("Kritiklik", "Criticality")}>
+              <Select value={criticality} onChange={event => setCriticality(event.target.value)}>
+                <option value="">{t("Tümü", "All")}</option>
+                {(Object.keys(CRITICALITY_LABEL) as Criticality[]).map(value => <option key={value} value={value}>{CRITICALITY_LABEL[value]}</option>)}
+              </Select>
+            </Field>
+            <Field label={t("Model veya model ailesi", "Model or model family")}>
+              <Input value={modelFilter} onChange={event => setModelFilter(event.target.value)} />
+            </Field>
+            <Field label={t("Gözlemlenen protokol", "Observed protocol")}>
+              <Input value={protocolFilter} onChange={event => setProtocolFilter(event.target.value)} />
+            </Field>
+            <Field label={t("Tür teyidi", "Type confirmation")}>
+              <Select value={typeStatus} onChange={event => setTypeStatus(event.target.value)}>
+                <option value="">{t("Tümü", "All")}</option>
+                {(["verified", "unverified", "inferred"] as const).map(status => <option key={status} value={status}>{fieldStatus(status, t)}</option>)}
+                <option value="unknown">{t("Teyit kaydı yok", "No confirmation record")}</option>
+              </Select>
+            </Field>
           </div>
         )}
 
         {activeFilterChips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8F0] bg-white px-5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 border-b border-fg-border px-5 py-2.5">
             {activeFilterChips.map((chip) => (
               <span
                 key={chip.key}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-medium text-[#1C2434]"
+                className="inline-flex items-center gap-1.5 rounded-[3px] border border-fg-border bg-fg-elevated px-2.5 py-0.5 text-xs font-medium text-fg-text"
               >
                 <span>{chip.label}</span>
                 <button
                   type="button"
-                  onClick={chip.clear}
-                  className="text-[#64748B] hover:text-[#1C2434]"
+                  aria-label={t(`${chip.label} filtresini kaldır`, `Remove ${chip.label} filter`)} onClick={chip.clear}
+                  className="text-fg-secondary hover:text-fg-text"
                 >
                   ×
                 </button>
@@ -559,9 +570,10 @@ export default function AssetsPage() {
                 setZoneId("");
                 setCriticality("");
                 setVerified("");
+                setSiteFilterId(""); setModelFilter(""); setProtocolFilter(""); setTypeStatus("");
                 setSearchParams({});
               }}
-              className="text-xs font-semibold text-[#0D9488] hover:underline"
+              className="text-xs font-semibold text-fg-accent hover:underline"
             >
               {t("Filtreleri Temizle", "Clear Filters")}
             </button>
@@ -569,7 +581,7 @@ export default function AssetsPage() {
         )}
 
         {bulkVerifyNotice && (
-          <div className="mx-5 mt-3 rounded-[4px] border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <div role="status" className="border-b border-fg-border px-3 py-2 text-sm">
             {bulkVerifyNotice}
           </div>
         )}
@@ -585,19 +597,19 @@ export default function AssetsPage() {
               return (
                 <div
                   key={z.id}
-                  className="flex flex-col justify-between rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+                  className="flex min-w-0 flex-col justify-between border-b border-fg-border py-3"
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-[#1C2434]">{z.name}</span>
-                      <CriticalityBadge value={z.criticality} />
+                      <span className="text-sm font-semibold text-fg-text">{z.name}</span>
+                      <PlainSeverity value={z.criticality} />
                     </div>
-                    <p className="mt-1 text-xs text-[#64748B]">
+                    <p className="mt-1 text-xs text-fg-secondary">
                       {z.description || t("Endüstriyel üretim bölgesi", "Industrial production zone")}
                     </p>
                   </div>
-                  <div className="mt-4 flex items-center justify-between border-t border-[#E2E8F0] pt-3 text-xs">
-                    <span className="font-mono font-semibold text-[#1C2434]">
+                  <div className="mt-4 flex items-center justify-between border-t border-fg-border pt-3 text-xs">
+                    <span className="font-mono font-semibold text-fg-text">
                       {t(`${zAssets.length} cihaz`, `${zAssets.length} devices`)}
                     </span>
                     <button
@@ -606,7 +618,7 @@ export default function AssetsPage() {
                         setZoneId(z.id);
                         setActiveTab("inventory");
                       }}
-                      className="font-semibold text-[#0D9488] hover:underline"
+                      className="font-semibold text-fg-accent hover:underline"
                     >
                       {t("Bölgedeki Cihazları Gör →", "View Devices in Zone →")}
                     </button>
@@ -616,196 +628,53 @@ export default function AssetsPage() {
             })}
           </div>
         ) : assetsQuery.isLoading ? (
-          <Empty>{t("Yükleniyor…", "Loading…")}</Empty>
+          <div className="p-5"><LoadingSkeleton label={t("Cihazlar yükleniyor…", "Loading devices…")} /></div>
         ) : assets.length === 0 ? (
-          <Empty>{t("Filtrelere uygun cihaz bulunamadı.", "No devices match the current filters.")}</Empty>
+          assetsQuery.isSuccess && (
+            operationalEmpty ? <OperationalEmpty hasDemo={hasDemo} onDemo={() => selectScope("demo", ["id"])} /> : <Empty>{t("Filtrelere uygun cihaz bulunamadı.", "No devices match the current filters.")}</Empty>
+          )
         ) : (
           <div>
-            <div className="overflow-x-auto">
-              {/* 7 Veri Sütunu (+ Seçim Kutusu): Tek/İki Satırlık Kompakt Tablo */}
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold text-[#64748B] uppercase">
-                  <tr>
-                    <th className="w-8 px-3 py-3">
-                      <input
-                        type="checkbox"
-                        checked={pagedAssets.length > 0 && pagedAssets.every((a) => selectedIds.includes(a.id))}
-                        onChange={(e) =>
-                          setSelectedIds(e.target.checked ? pagedAssets.map((a) => a.id) : [])
-                        }
-                      />
-                    </th>
-                    <th className="px-3 py-3">{t("Cihaz / Hostname", "Device / Hostname")}</th>
-                    <th className="px-3 py-3">{t("IP & MAC Adresi", "IP & MAC Address")}</th>
-                    <th className="px-3 py-3">{t("Tür & Sınıflandırma", "Type & Classification")}</th>
-                    <th className="px-3 py-3">{t("Üretici & Model", "Vendor & Model")}</th>
-                    <th className="px-3 py-3">{t("Bölge & Kritiklik", "Zone & Criticality")}</th>
-                    <th className="px-3 py-3">{t("Durum & Son Görülme", "Status & Last Seen")}</th>
-                    <th className="px-3 py-3 text-right">{t("İşlem", "Action")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {pagedAssets.map((a) => {
-                    const zone = zones.find((z) => z.id === a.zone_id);
-                    const isChecked = selectedIds.includes(a.id);
-                    const primaryName =
-                      a.name || a.model || a.hostname || a.ip_address || t("İsimsiz Cihaz", "Unnamed Device");
-                    const showSubHostname = Boolean(a.hostname && a.hostname !== primaryName);
-                    const vendorDisplay = a.vendor
-                      ? a.vendor
-                      : t("Doğrulanmadı", "Unverified");
-                    const modelFw = [a.model, a.firmware_version ? `v${a.firmware_version}` : null]
-                      .filter(Boolean)
-                      .join(" · ");
-
-                    return (
-                      <tr key={a.id} className="transition-colors hover:bg-[#F8FAFC]">
-                        <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleSelect(a.id)}
-                          />
-                        </td>
-
-                        {/* 1. Cihaz / Hostname (Gerçekçi Donanım Küçük Görseli ile) */}
-                        <td className="max-w-[230px] px-3 py-2.5">
-                          <Link
-                            to={`/assets/${a.id}`}
-                            className="group flex items-center gap-2.5"
-                          >
-                            <DeviceHardwareThumb
-                              assetType={a.asset_type}
-                              vendor={a.vendor}
-                              isVerified={a.is_verified}
-                              criticality={a.criticality}
-                            />
-                            <div className="min-w-0">
-                              <div
-                                title={primaryName}
-                                className="truncate font-semibold text-[#1C2434] group-hover:text-[#0D9488] group-hover:underline"
-                              >
-                                {primaryName}
-                              </div>
-                              {showSubHostname ? (
-                                <div className="truncate font-mono text-[11px] text-[#64748B]" title={a.hostname!}>
-                                  {a.hostname}
-                                </div>
-                              ) : (
-                                <div className="truncate text-[10.5px] text-slate-400">
-                                  {a.vendor || t("Pasif Saha Düğümü", "Passive Field Node")}
-                                </div>
-                              )}
-                            </div>
-                          </Link>
-                        </td>
-
-                        {/* 2. IP & MAC Adresi */}
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 font-semibold text-[#1C2434]">
-                            <DecryptedText text={a.ip_address ?? "—"} />
-                            <CopyButton value={a.ip_address} label={t("IP adresini kopyala", "Copy IP address")} />
-                            {a.is_external && <Badge variant="danger">{t("Dış Ağ", "External")}</Badge>}
-                          </div>
-                          <div className="flex items-center gap-1 text-[11px] text-[#64748B]">
-                            <span>{a.mac_address ?? "—"}</span>
-                            <CopyButton value={a.mac_address} label={t("MAC adresini kopyala", "Copy MAC address")} />
-                          </div>
-                        </td>
-
-                        {/* 3. Tür & Sınıflandırma (Purdue + Protokoller tek hücrede) */}
-                        <td className="px-3 py-2.5" title={a.classification_label}>
-                          <div className="flex items-center gap-1.5 whitespace-nowrap">
-                            <span className="font-medium text-[#1C2434]">{ASSET_TYPE_LABEL[a.asset_type]}</span>
-                            <Badge variant="mono">{shortPurdue(a.purdue_level)}</Badge>
-                          </div>
-                          {a.observed_protocols && a.observed_protocols.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {a.observed_protocols.slice(0, 3).map((p) => (
-                                <ProtocolBadge key={p} protocol={p} />
-                              ))}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* 4. Üretici & Model */}
-                        <td className="max-w-[155px] px-3 py-2.5">
-                          <div
-                            className={`truncate font-medium ${a.vendor ? "text-[#1C2434]" : "text-[#64748B]"}`}
-                            title={a.vendor || a.vendor_status_label}
-                          >
-                            {vendorDisplay}
-                          </div>
-                          {modelFw && (
-                            <div className="truncate font-mono text-[11px] text-[#64748B]" title={modelFw}>
-                              {modelFw}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* 5. Bölge & Kritiklik */}
-                        <td className="max-w-[155px] px-3 py-2.5">
-                          <div className="truncate text-[#1C2434]" title={zone?.name ?? t("Atanmadı", "Unassigned")}>
-                            {zone?.name ?? t("Atanmadı", "Unassigned")}
-                          </div>
-                          <div className="mt-0.5">
-                            <CriticalityBadge value={a.criticality} />
-                          </div>
-                        </td>
-
-                        {/* 6. Durum & Son Görülme */}
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div>
-                            <Badge variant={a.is_verified ? "success" : "warning"}>
-                              {a.is_verified
-                                ? t("✓ Doğrulandı", "✓ Verified")
-                                : t(
-                                    `Doğrulanmadı (%${Math.round(a.confidence * 100)})`,
-                                    `Unverified (${Math.round(a.confidence * 100)}%)`,
-                                  )}
-                            </Badge>
-                          </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-[#64748B]">
-                            {formatDate(a.last_seen_at)}
-                          </div>
-                        </td>
-
-                        {/* 7. İşlem */}
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {canEditAssets && !a.is_verified && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={bulkVerifyMut.isPending}
-                                onClick={() => bulkVerifyMut.mutate([a.id])}
-                              >
-                                {t("✓ Doğrula", "✓ Verify")}
-                              </Button>
-                            )}
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setDrawerAssetId(a.id)}
-                            >
-                              {t("Hızlı İncele", "Quick Sheet")}
-                            </Button>
-                            <Link to={`/assets/${a.id}`}>
-                              <Button variant="primary" size="sm">
-                                {t("Konsol →", "Console →")}
-                              </Button>
-                            </Link>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <DataTable label={t("Cihaz envanteri tablosu", "Device inventory table")} className="fg-asset-table fg-asset-inventory-table">
+              <thead><tr>
+                {canEditAssets && <th scope="col"><input type="checkbox" aria-label={t("Bu sayfadaki cihazları seç", "Select devices on this page")}
+                  checked={pagedAssets.length > 0 && pagedAssets.every(a => selectedIds.includes(a.id))}
+                  onChange={event => setSelectedIds(event.target.checked ? pagedAssets.map(a => a.id) : [])} /></th>}
+                {[t("Cihaz", "Device"), t("IP adresi", "IP address"), t("Tür", "Type"), t("Tür teyidi", "Type confirmation"),
+                  t("Envanter kaydı", "Inventory record"), t("Protokoller", "Protocols"), t("Son gözlem", "Last observed"),
+                  t("İşlem", "Action")].map(title => <th scope="col" key={title}>{title}</th>)}
+              </tr></thead>
+              <tbody>{pagedAssets.map(a => {
+                const primaryName = assetName(a, t);
+                const status = a.field_evidence?.device_type?.status;
+                const detail = `/assets/${encodeURIComponent(a.id)}`;
+                return <tr key={a.id} data-selected={selectedIds.includes(a.id) || drawerAssetId === a.id}>
+                  {canEditAssets && <td><input type="checkbox" checked={selectedIds.includes(a.id)}
+                    aria-label={t(`${primaryName} seç`, `Select ${primaryName}`)} onChange={() => toggleSelect(a.id)} /></td>}
+                  <td><Link to={detail} className="fg-asset-device-name">
+                    <DeviceHardwareThumb assetType={a.asset_type} deviceType={a.device_type} formFactor={a.form_factor} />
+                    <span><strong>{primaryName}</strong>{a.hostname && a.hostname !== primaryName && <small className="block font-mono text-fg-secondary">{a.hostname}</small>}</span>
+                  </Link></td>
+                  <td className="font-mono whitespace-nowrap">{a.ip_address || "—"}<CopyButton value={a.ip_address} label={t("IP adresini kopyala", "Copy IP address")} />
+                    {a.is_external && <small className="block text-fg-secondary">{t("Dış ağ", "External")}</small>}
+                    {a.mac_address && <small className="block text-fg-secondary">{a.mac_address}<CopyButton value={a.mac_address} label={t("MAC adresini kopyala", "Copy MAC address")} /></small>}</td>
+                  <td>{deviceTypeLabel(a.device_type ?? a.asset_type, t)}</td>
+                  <td className={status === "inferred" ? "text-fg-warning" : status === "verified" ? "" : "text-fg-secondary"}>{fieldStatus(status, t)}</td>
+                  <td className={a.is_verified ? "" : "text-fg-secondary"}>{inventoryApproval(a.is_verified, t)}</td>
+                  <td className="max-w-34 font-mono text-xs">{a.observed_protocols?.map(protocol => protocol.toUpperCase()).join(", ") || "—"}</td>
+                  <td className="font-mono whitespace-nowrap text-xs">{formatDate(scope === "all" ? a.last_seen_at : a.scoped_last_observed_at)}</td>
+                  <td className="whitespace-nowrap text-xs">
+                    <Link className="fg-asset-link" to={detail}>{t("Ayrıntı", "Details")} ↗</Link>
+                    <button type="button" className="fg-asset-link ml-2" onClick={() => setDrawerAssetId(a.id)}>{t("Hızlı incele", "Quick view")}</button>
+                    {canEditAssets && !a.is_verified && <button type="button" className="fg-asset-link ml-2" disabled={bulkVerifyMut.isPending}
+                      onClick={() => bulkVerifyMut.mutate([a.id])}>{t("Onayla", "Approve")}</button>}
+                  </td>
+                </tr>;
+              })}</tbody>
+            </DataTable>
 
             {/* Sayfalama Alt Çubuğu */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white px-5 py-3 text-xs text-[#64748B]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-fg-border px-5 py-3 text-xs text-fg-secondary">
               <div className="flex items-center gap-2">
                 <span>{t("Sayfa başına satır:", "Rows per page:")}</span>
                 <div className="w-20">
@@ -860,7 +729,7 @@ export default function AssetsPage() {
             </div>
           </div>
         )}
-      </Card>
+      </section>
 
       {/* Sağdan Kayarak Açılan Cihaz & Dijital İkiz İnceleme Çekmecesi (SlideOverDrawer) */}
       <SlideOverDrawer
@@ -877,14 +746,14 @@ export default function AssetsPage() {
         }
         subtitle={
           drawerAssetQuery.data
-            ? `${ASSET_TYPE_LABEL[drawerAssetQuery.data.asset_type]} · ${
+            ? `${deviceTypeLabel(drawerAssetQuery.data.device_type ?? drawerAssetQuery.data.asset_type, t)} · ${
                 drawerAssetQuery.data.vendor || t("Doğrulanmamış Üretici", "Unverified Vendor")
               } · ${drawerAssetQuery.data.ip_address ?? "—"}`
             : undefined
         }
         badge={
           drawerAssetQuery.data ? (
-            <CriticalityBadge value={drawerAssetQuery.data.criticality} />
+            <PlainSeverity value={drawerAssetQuery.data.criticality} />
           ) : undefined
         }
         footer={
@@ -897,7 +766,7 @@ export default function AssetsPage() {
                     disabled={bulkVerifyMut.isPending}
                     onClick={() => bulkVerifyMut.mutate([drawerAssetQuery.data!.id])}
                   >
-                    {t("✓ Cihazı Doğrula", "✓ Verify Asset")}
+                    {t("Cihazı Doğrula", "Verify Asset")}
                   </Button>
                 )}
                 <Button variant="secondary" onClick={() => setDrawerAssetId(null)}>
@@ -916,81 +785,65 @@ export default function AssetsPage() {
       >
         {drawerAssetQuery.isLoading ? (
           <Empty>{t("Cihaz telemetrisi yükleniyor…", "Loading device telemetry…")}</Empty>
+        ) : drawerAssetQuery.isError ? (
+          <ErrorBox error={drawerAssetQuery.error} />
         ) : !drawerAssetQuery.data ? (
           <Empty>{t("Cihaz bulunamadı.", "Device not found.")}</Empty>
         ) : (
-          <div className="space-y-5 text-xs">
-            <DeviceHardwareChassisCard
-              name={
-                drawerAssetQuery.data.name ||
-                drawerAssetQuery.data.model ||
-                drawerAssetQuery.data.ip_address ||
-                "OT Node"
-              }
-              ip={drawerAssetQuery.data.ip_address}
-              mac={drawerAssetQuery.data.mac_address}
-              assetType={drawerAssetQuery.data.asset_type}
-              vendor={drawerAssetQuery.data.vendor}
-              model={drawerAssetQuery.data.model}
-              firmware={drawerAssetQuery.data.firmware_version}
-              serial={drawerAssetQuery.data.serial_number}
-              purdueLevel={drawerAssetQuery.data.purdue_level}
-              isVerified={drawerAssetQuery.data.is_verified}
-              criticality={drawerAssetQuery.data.criticality}
-              protocols={drawerAssetQuery.data.observed_protocols ?? []}
-              activePorts={drawerAssetQuery.data.communications
-                .filter((c) => c.target_port !== null)
-                .map((c) => ({
-                  port: c.target_port!,
-                  proto: c.protocol.replace(/\?+$/, "").toUpperCase(),
-                  direction: c.direction,
-                }))}
-            />
+          <div className="fg-asset-workspace fg-asset-quick space-y-4 text-xs">
+            <AssetGeneral asset={drawerAssetQuery.data} findingScope={drawerScope}
+              site={sites.find(site => site.id === drawerAssetQuery.data?.site_id)?.name}
+              zone={zones.find(zone => zone.id === drawerAssetQuery.data?.zone_id)?.name}
+              communications={drawerAssetQuery.data.communications.length}
+              sessions={drawerAssetQuery.data.communications.length ? drawerAssetQuery.data.communications.reduce((sum, item) => sum + item.connection_count, 0) : null}
+              open={drawerFindings.length}
+              score={drawerFindings.length ? Math.max(...drawerFindings.map(item => item.score)) : null}
+              onEvidence={() => navigate(`/assets/${encodeURIComponent(drawerAssetQuery.data!.id)}?tab=evidence`)} />
 
             {/* Sınıflandırma Kanıtları */}
-            <div className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 dark:border-[#1E293B] dark:bg-[#161F30]">
-              <div className="font-bold text-[#1C2434]">
+            <div className="border-t border-fg-border py-3">
+              <div className="font-bold text-fg-text">
                 {t("Kanıta Dayalı Sınıflandırma & Protokoller", "Evidence-Based Classification & Protocols")}
               </div>
-              <div className="mt-1 text-[#64748B]">{drawerAssetQuery.data.classification_label}</div>
-              <ul className="mt-2 list-disc space-y-1 pl-4 text-[#64748B]">
+              <div className="mt-1 text-fg-secondary">{deviceTypeLabel(drawerAssetQuery.data.device_type ?? drawerAssetQuery.data.asset_type, t)} · {fieldStatus(drawerAssetQuery.data.field_evidence?.device_type?.status, t)}</div>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-fg-secondary">
                 {drawerAssetQuery.data.classification_reasons.map((r, idx) => (
-                  <li key={idx}>{r}</li>
+                  <li key={idx}>{classificationReason(r, t)}</li>
                 ))}
               </ul>
             </div>
 
             {/* Açık Risk Bulguları Özeti */}
-            <div className="rounded-[8px] border border-[#E2E8F0] bg-white dark:border-[#1E293B] dark:bg-[#111827]">
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 font-bold text-[#1C2434] dark:border-[#1E293B]">
+            <div className="border-t border-fg-border">
+              <div className="flex items-center justify-between border-b border-fg-border px-4 py-2.5 font-bold text-fg-text dark:border-fg-border">
                 <span>
                   {t(
-                    `Cihaza Ait Risk Bulguları (${drawerAssetQuery.data.risk_findings.length})`,
-                    `Device Risk Findings (${drawerAssetQuery.data.risk_findings.length})`,
+                    `Cihazın Açık Risk Bulguları (${drawerFindings.length})`,
+                    `Open Device Risk Findings (${drawerFindings.length})`,
                   )}
                 </span>
-                <Link to="/risks" className="text-sky-500 hover:underline">
+                <Link to="/risks" className="text-fg-accent hover:underline">
                   {t("Risk Merkezinde Gör →", "View in Risk Center →")}
                 </Link>
               </div>
-              {drawerAssetQuery.data.risk_findings.length === 0 ? (
-                <div className="p-4 text-[#64748B]">
-                  {t("Bu cihaz için kayıtlı risk bulgusu yok.", "No risk findings recorded for this device.")}
+              {drawerFindings.length === 0 ? (
+                <div className="p-4 text-fg-secondary">
+                  {t("Bu cihaz için açık risk bulgusu yok.", "No open risk findings for this device.")}
                 </div>
               ) : (
                 <div className="divide-y divide-[#E2E8F0] dark:divide-[#1E293B]">
-                  {drawerAssetQuery.data.risk_findings.slice(0, 5).map((rf) => (
+                  {drawerFindings.slice(0, 5).map((rf) => (
                     <div key={rf.id} className="px-4 py-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#1C2434]">{rf.title}</span>
+                        <span className="font-semibold text-fg-text">{rf.title}</span>
                         <div className="flex items-center gap-1.5">
-                          <CriticalityBadge value={rf.severity} />
-                          <span className="font-mono font-bold text-[#1C2434] tabular-nums">
+                          <PlainSeverity value={rf.severity} />
+                          <span className="font-mono font-bold text-fg-text tabular-nums">
                             {rf.score}/100
                           </span>
                         </div>
                       </div>
-                      <p className="mt-1 text-[11px] text-[#64748B]">{rf.recommendation}</p>
+                      <p className="mt-1 text-[11px] text-fg-secondary">{rf.recommendation}</p>
                     </div>
                   ))}
                 </div>

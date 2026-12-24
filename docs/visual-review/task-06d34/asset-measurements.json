@@ -1,0 +1,434 @@
+[
+  {
+    "device_type": "computer",
+    "illustration_variant": "",
+    "source": "png/computer.png",
+    "asset": "computer",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 1843647,
+    "sha256": "e10b5e19baae3eb6617269c66dae32d2a828d7d788e9006124c87548b45cbb03",
+    "webp_bytes": {
+      "128": 3238,
+      "256": 8488,
+      "512": 21808,
+      "1024": 77396
+    }
+  },
+  {
+    "device_type": "dcs_controller",
+    "illustration_variant": "",
+    "source": "png/dcs-controller.png",
+    "asset": "dcs-controller",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 2297818,
+    "sha256": "5ff2aae558db4c01fc12327225f171b706bacb7739a7374ec74d4627cb310f8d",
+    "webp_bytes": {
+      "128": 2966,
+      "256": 8012,
+      "512": 21360,
+      "1024": 78974
+    }
+  },
+  {
+    "device_type": "energy_meter",
+    "illustration_variant": "",
+    "source": "png/energy-meter.png",
+    "asset": "energy-meter",
+    "source_size": [
+      1254,
+      1254
+    ],
+    "source_bytes": 2104623,
+    "sha256": "d3800fd7a8ea3aad2c968622fa032c2f41e202a4d4364a5c8b1962c07ded9b84",
+    "webp_bytes": {
+      "128": 4338,
+      "256": 11458,
+      "512": 30682,
+      "1024": 163042
+    }
+  },
+  {
+    "device_type": "engineering_workstation",
+    "illustration_variant": "",
+    "source": "png/engineering-workstation.png",
+    "asset": "engineering-workstation",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 1821439,
+    "sha256": "94b085aa7f2677c6f74c6c2f9ec646c2d685fc8c6d9ab8dea102e3c37d565dc3",
+    "webp_bytes": {
+      "128": 3914,
+      "256": 9322,
+      "512": 24132,
+      "1024": 76516
+    }
+  },
+  {
+    "device_type": "firewall",
+    "illustration_variant": "",
+    "source": "png/firewall.png",
+    "asset": "firewall",
+    "source_size": [
+      2172,
+      724
+    ],
+    "source_bytes": 1546772,
+    "sha256": "f36d38d125842035e1c3af56ba614a45b93c8de64ddf93764b8cf8849f425552",
+    "webp_bytes": {
+      "128": 1176,
+      "256": 3794,
+      "512": 10944,
+      "1024": 32168
+    }
+  },
+  {
+    "device_type": "historian",
+    "illustration_variant": "",
+    "source": "png/historian.png",
+    "asset": "historian",
+    "source_size": [
+      1312,
+      1199
+    ],
+    "source_bytes": 2229847,
+    "sha256": "8b65f174f2b13be2de312ade011ad19f5de91577213a43a8b9f30c304424f611",
+    "webp_bytes": {
+      "128": 3444,
+      "256": 8784,
+      "512": 24710,
+      "1024": 130252
+    }
+  },
+  {
+    "device_type": "hmi",
+    "illustration_variant": "",
+    "source": "png/hmi.png",
+    "asset": "hmi",
+    "source_size": [
+      1586,
+      992
+    ],
+    "source_bytes": 1938565,
+    "sha256": "93d5d9514134f10771832ae4b20f009f7a480d3fdc4653934234e2db5f835e7e",
+    "webp_bytes": {
+      "128": 2022,
+      "256": 5482,
+      "512": 14662,
+      "1024": 50652
+    }
+  },
+  {
+    "device_type": "industrial_camera",
+    "illustration_variant": "",
+    "source": "png/industrial-camera.png",
+    "asset": "industrial-camera",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 1917528,
+    "sha256": "d05d341e83ef7c3c69b9725fe4f4422fbc00f781ad89e9cc387eba811d56f4cf",
+    "webp_bytes": {
+      "128": 4150,
+      "256": 11152,
+      "512": 33392,
+      "1024": 138900
+    }
+  },
+  {
+    "device_type": "industrial_gateway",
+    "illustration_variant": "",
+    "source": "png/industrial-gateway.png",
+    "asset": "industrial-gateway",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 1943017,
+    "sha256": "13d66992c046922e0d210dbc88f35b614d62953b2f8ea95cec7f85322b51f09d",
+    "webp_bytes": {
+      "128": 2154,
+      "256": 5598,
+      "512": 14486,
+      "1024": 51144
+    }
+  },
+  {
+    "device_type": "industrial_pc",
+    "illustration_variant": "",
+    "source": "png/industrial-pc.png",
+    "asset": "industrial-pc",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 2680261,
+    "sha256": "b3b7f21fdb3ebbef451342ba7eac339603b54198f0d9a0f465ad7d3cb7981b2e",
+    "webp_bytes": {
+      "128": 4714,
+      "256": 12378,
+      "512": 31602,
+      "1024": 126134
+    }
+  },
+  {
+    "device_type": "network_device",
+    "illustration_variant": "",
+    "source": "png/network-device.png",
+    "asset": "network-device",
+    "source_size": [
+      2172,
+      724
+    ],
+    "source_bytes": 2369668,
+    "sha256": "e545a20947cc5e54d79ee3e41304c09c76c1b955033739225b094f4d15618a72",
+    "webp_bytes": {
+      "128": 1668,
+      "256": 4652,
+      "512": 11864,
+      "1024": 38038
+    }
+  },
+  {
+    "device_type": "networked_sensor",
+    "illustration_variant": "",
+    "source": "png/networked-sensor.png",
+    "asset": "networked-sensor",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 1842738,
+    "sha256": "2ce76e9e315b12871d29504d9fadc7a70f4d9a3f67d825f8ca7caa40a8ee75be",
+    "webp_bytes": {
+      "128": 2358,
+      "256": 6412,
+      "512": 16726,
+      "1024": 48844
+    }
+  },
+  {
+    "device_type": "plc",
+    "illustration_variant": "compact",
+    "source": "png/plc-compact.png",
+    "asset": "plc-compact",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 2310789,
+    "sha256": "f6bc4b70ac3d24c124e30fc537f94fdb19df8d955fc5487ef15fa15eb51b0a6f",
+    "webp_bytes": {
+      "128": 2734,
+      "256": 7540,
+      "512": 20402,
+      "1024": 82384
+    }
+  },
+  {
+    "device_type": "plc",
+    "illustration_variant": "modular",
+    "source": "png/plc-modular.png",
+    "asset": "plc-modular",
+    "source_size": [
+      1774,
+      887
+    ],
+    "source_bytes": 2295343,
+    "sha256": "c0fe9eb5dfeaa2ccdc58f5bda0387d35cd04191e462a72d0c3d66de4728a0ba4",
+    "webp_bytes": {
+      "128": 2288,
+      "256": 5940,
+      "512": 16494,
+      "1024": 50894
+    }
+  },
+  {
+    "device_type": "remote_io",
+    "illustration_variant": "",
+    "source": "png/remote-io.png",
+    "asset": "remote-io",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 2548390,
+    "sha256": "43595b8aed2822f9422aeffb2ff65bdd7c39ef4dfe55bc6bd6b1943c849af0cf",
+    "webp_bytes": {
+      "128": 4448,
+      "256": 16022,
+      "512": 45834,
+      "1024": 160802
+    }
+  },
+  {
+    "device_type": "robot_controller",
+    "illustration_variant": "",
+    "source": "png/robot-controller.png",
+    "asset": "robot-controller",
+    "source_size": [
+      1536,
+      1024
+    ],
+    "source_bytes": 2312851,
+    "sha256": "5561bef53d945ccb4aa1cc4c4cbae773aeb52f9008604b9171e9baa5610c0504",
+    "webp_bytes": {
+      "128": 3356,
+      "256": 8806,
+      "512": 25472,
+      "1024": 133400
+    }
+  },
+  {
+    "device_type": "router",
+    "illustration_variant": "",
+    "source": "png/router.png",
+    "asset": "router",
+    "source_size": [
+      1774,
+      887
+    ],
+    "source_bytes": 1360743,
+    "sha256": "a5967fdadaee065628086667559ce760b7fe978ba2bc0023da9d366e12684059",
+    "webp_bytes": {
+      "128": 3114,
+      "256": 7864,
+      "512": 19768,
+      "1024": 86866
+    }
+  },
+  {
+    "device_type": "rtu",
+    "illustration_variant": "",
+    "source": "png/rtu.png",
+    "asset": "rtu",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 2208285,
+    "sha256": "e9eac8a5a51c22385c7c41f793ac69f007f5bb764f3908ca78025cae6c1eda0b",
+    "webp_bytes": {
+      "128": 2556,
+      "256": 6882,
+      "512": 17428,
+      "1024": 53710
+    }
+  },
+  {
+    "device_type": "scada_server",
+    "illustration_variant": "",
+    "source": "png/scada-server.png",
+    "asset": "scada-server",
+    "source_size": [
+      1983,
+      793
+    ],
+    "source_bytes": 2370291,
+    "sha256": "b06532b94b017bea00dace5fdca1e9f3b7cd142b941e0b8eedefd8fa84491ea6",
+    "webp_bytes": {
+      "128": 1696,
+      "256": 7634,
+      "512": 26952,
+      "1024": 77456
+    }
+  },
+  {
+    "device_type": "server",
+    "illustration_variant": "",
+    "source": "png/server.png",
+    "asset": "server",
+    "source_size": [
+      2172,
+      724
+    ],
+    "source_bytes": 1541008,
+    "sha256": "8adeb7028baa8d8fb5e7b1a6d56de11d73830b9f93cc60d9aafa80d7ac3f9ef9",
+    "webp_bytes": {
+      "128": 1176,
+      "256": 4322,
+      "512": 14706,
+      "1024": 43786
+    }
+  },
+  {
+    "device_type": "industrial_switch",
+    "illustration_variant": "",
+    "source": "png/switch.png",
+    "asset": "switch",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 2273335,
+    "sha256": "a000e4dcf0fcbf6493f731f4619b91310f72517fac8f4a066c11cdae07a48a65",
+    "webp_bytes": {
+      "128": 3160,
+      "256": 7988,
+      "512": 19328,
+      "1024": 70552
+    }
+  },
+  {
+    "device_type": "unknown_device",
+    "illustration_variant": "",
+    "source": "png/unknown-device.png",
+    "asset": "unknown-device",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 2264378,
+    "sha256": "6cc01775b5dc7fcd9144f6d116de164415f42229d1cb9f5a665ecf3e62bcb8e4",
+    "webp_bytes": {
+      "128": 2162,
+      "256": 5606,
+      "512": 14694,
+      "1024": 48992
+    }
+  },
+  {
+    "device_type": "vfd",
+    "illustration_variant": "",
+    "source": "png/vfd.png",
+    "asset": "vfd",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 2042233,
+    "sha256": "8808f6c199018614ac60d6349b853747f66f7e300f5ead06015bcf68c2edee7b",
+    "webp_bytes": {
+      "128": 2186,
+      "256": 5552,
+      "512": 14118,
+      "1024": 51954
+    }
+  },
+  {
+    "device_type": "wireless_access_point",
+    "illustration_variant": "",
+    "source": "png/wireless-access-point.png",
+    "asset": "wireless-access-point",
+    "source_size": [
+      1024,
+      1536
+    ],
+    "source_bytes": 1502289,
+    "sha256": "8dc944b8026858161d23e445704da2ba60f84d2d3f4aa574c8cd72f29b7f82cb",
+    "webp_bytes": {
+      "128": 3778,
+      "256": 9200,
+      "512": 23904,
+      "1024": 98750
+    }
+  }
+]

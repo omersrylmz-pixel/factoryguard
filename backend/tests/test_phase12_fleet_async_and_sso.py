@@ -60,6 +60,7 @@ def test_multisite_fleet_overview_and_large_limit_pagination(client, db, make_or
         status="active",
         credential_fingerprint="a" * 64,
         last_seen_at=datetime.now(UTC),
+        last_contact_at=datetime.now(UTC),
     )
     db.add(sensor_a)
     db.commit()

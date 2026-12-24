@@ -5,6 +5,7 @@ arka planda ayrıştırılmasını, normalize edilmesini ve durumunun `job_id` i
 """
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import threading
 import uuid
@@ -17,10 +18,13 @@ from typing import Any
 from sqlalchemy import func, select
 
 from app.core.db import get_sessionmaker
-from app.models import RiskFinding, Sensor
+from app.core.deps import ROLE_RANK
+from app.models import Asset, Membership, RiskFinding, Sensor, User
 from app.modules.audit.service import record
 from app.modules.ingestion.schemas import CommunicationIn, ObservationIn
-from app.modules.ingestion.service import ingest_communications, ingest_observations
+from app.modules.ingestion.service import ingest_bundle
+from app.modules.ingestion.provenance import OPEN_FINDING_STATUSES, finding_source
+from app.modules.vulnerabilities.integrity import current_finding_evidence
 from sensor.normalizer.normalize import Normalizer
 from sensor.parsers.pcap_binary import parse_pcap_bytes
 from sensor.parsers.zeek import read_zeek_log
@@ -120,6 +124,17 @@ class AnalysisJobRegistry:
 job_registry = AnalysisJobRegistry()
 
 
+def _authorized_sensor(db, organization_id, sensor_id, user_id):
+    db.execute(select(func.set_config("app.current_org_id", str(organization_id), True)))
+    actor = db.get(User, user_id)
+    member = db.get(Membership, (organization_id, user_id))
+    if actor is None or not actor.is_active or member is None or ROLE_RANK[member.role] < ROLE_RANK["analyst"]:
+        return None
+    return db.scalar(select(Sensor).where(
+        Sensor.id == sensor_id, Sensor.organization_id == organization_id, Sensor.status != "revoked",
+    ))
+
+
 def execute_capture_analysis_job(
     *,
     job_id: str,
@@ -129,10 +144,15 @@ def execute_capture_analysis_job(
     filename: str,
     raw_bytes: bytes,
     ip_address: str | None,
+    received_at: datetime | None = None,
 ) -> None:
     """Bağımsız DB oturumuyla arka planda PCAP / Zeek log dosyasını ayrıştırır ve kaydeder."""
-    job_registry.mark_running(job_id)
     try:
+        with get_sessionmaker()() as db:
+            if _authorized_sensor(db, organization_id, sensor_id, user_id) is None:
+                job_registry.mark_failed(job_id, "Sensör devre dışı veya analiz yetkisi bulunmuyor")
+                return
+        job_registry.mark_running(job_id)
         is_pcap = raw_bytes[:4] in _PCAP_MAGICS or filename.lower().endswith(
             (".pcap", ".pcapng", ".cap")
         )
@@ -167,22 +187,16 @@ def execute_capture_analysis_job(
             return
 
         with get_sessionmaker()() as db:
-            db.execute(select(func.set_config("app.current_org_id", str(organization_id), True)))
-            sensor = db.scalar(
-                select(Sensor).where(Sensor.id == sensor_id, Sensor.organization_id == organization_id)
-            )
+            sensor = _authorized_sensor(db, organization_id, sensor_id, user_id)
             if sensor is None:
-                job_registry.mark_failed(job_id, "Hedef sensör bulunamadı")
+                job_registry.mark_failed(job_id, "Sensör devre dışı veya analiz yetkisi bulunmuyor")
                 return
 
             obs_models = [ObservationIn.model_validate(o) for o in raw_obs]
             comm_models = [CommunicationIn.model_validate(c) for c in raw_comms]
-            obs_stats = ingest_observations(db, sensor, obs_models) if obs_models else None
-            comm_stats = ingest_communications(db, sensor, comm_models) if comm_models else None
-
-            sensor.last_seen_at = datetime.now(UTC)
-            if sensor.status == "offline":
-                sensor.status = "active"
+            imported = ingest_bundle(db, sensor, obs_models, comm_models, source="historical",
+                                     capture_id=hashlib.sha256(raw_bytes).hexdigest(), received_at=received_at)
+            obs_stats, comm_stats = imported.observations, imported.communications
 
             record(
                 db,
@@ -205,9 +219,13 @@ def execute_capture_analysis_job(
                 db.scalar(
                     select(func.count())
                     .select_from(RiskFinding)
+                    .join(Asset, Asset.id == RiskFinding.asset_id)
                     .where(
                         RiskFinding.organization_id == organization_id,
-                        RiskFinding.status.in_(("open", "investigating")),
+                        Asset.site_id == sensor.site_id,
+                        RiskFinding.status.in_(OPEN_FINDING_STATUSES),
+                        finding_source() == "historical",
+                        current_finding_evidence(),
                     )
                 )
                 or 0
@@ -223,7 +241,8 @@ def execute_capture_analysis_job(
                     "communications_created": comm_stats.communications_created if comm_stats else 0,
                     "communications_updated": comm_stats.communications_updated if comm_stats else 0,
                     "open_risks_total": open_risks,
+                    "observation_scope": "historical",
                 },
             )
-    except Exception as exc:  # noqa: BLE001
-        job_registry.mark_failed(job_id, str(exc))
+    except Exception:  # noqa: BLE001
+        job_registry.mark_failed(job_id, "Sensör analizi tamamlanamadı")

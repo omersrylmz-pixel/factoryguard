@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -9,8 +10,13 @@ from sqlalchemy import func, select
 
 from app.core.deps import CurrentUser, DbSession, client_ip
 from app.core.security import hash_password
-from app.models import Membership, Organization, User
+from app.models import Asset, Membership, Organization, Sensor, Site, User
 from app.modules.audit.service import changes, record
+from app.modules.assets.metrics import inventory_count_columns
+from app.modules.ingestion.provenance import EvidenceScope, asset_source
+from app.modules.risk_engine.posture import RiskPostureOut, calculate_posture
+from app.modules.sensors import telemetry
+from app.modules.sensors.health import SensorHealth, SensorHealthSummary, summarize_health
 from app.schemas.common import Name
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -287,21 +293,18 @@ def trigger_organization_maintenance(
     return result
 
 
-class SiteFleetOut(BaseModel):
+class SiteFleetOut(RiskPostureOut):
     site_id: uuid.UUID
     site_name: str
     industry: str | None
     timezone: str
     total_assets: int
     verified_assets: int
-    verified_pct: int
+    verified_pct: int | None
     sensors_total: int
     sensors_online: int
-    open_critical: int
-    open_high: int
+    sensor_health: SensorHealthSummary
     open_total: int
-    health_score: int
-    grade: str
 
 
 class FleetOverviewOut(BaseModel):
@@ -310,7 +313,10 @@ class FleetOverviewOut(BaseModel):
     total_sites: int
     total_assets: int
     total_open_risks: int
-    average_health_score: int
+    average_health_score: int | None
+    scored_sites: int
+    posture: RiskPostureOut
+    sensor_health: SensorHealthSummary
     sites: list[SiteFleetOut]
 
 
@@ -319,80 +325,46 @@ def get_fleet_overview(
     org_id: uuid.UUID,
     db: DbSession,
     user: CurrentUser,
+    scope: EvidenceScope = "all",
 ) -> FleetOverviewOut:
-    """Çok tesisli (Multi-Site) holding / MSSP konsolu için fabrika bazlı güvenlik duruşu ve sensör özeti."""
-    from datetime import UTC
-    from app.models import Asset, RiskFinding, Sensor, Site
-    from app.modules.sensors.router import compute_connectivity
-
     _membership_or_404(db, org_id, user)
     org = db.get(Organization, org_id)
-    sites = list(
-        db.scalars(select(Site).where(Site.organization_id == org_id).order_by(Site.name)).all()
-    )
-    assets = list(db.scalars(select(Asset).where(Asset.organization_id == org_id)).all())
-    sensors = list(db.scalars(select(Sensor).where(Sensor.organization_id == org_id)).all())
-    open_risks = list(
-        db.scalars(
-            select(RiskFinding).where(
-                RiskFinding.organization_id == org_id,
-                RiskFinding.status.in_(("open", "investigating")),
-            )
-        ).all()
-    )
+    sites = db.scalars(select(Site).where(Site.organization_id == org_id).order_by(Site.name)).all()
+    inventory_stmt = select(Asset.site_id, *inventory_count_columns(Asset)).where(
+        Asset.organization_id == org_id,
+    ).group_by(Asset.site_id)
+    if scope != "all":
+        inventory_stmt = inventory_stmt.where(asset_source(scope))
+    inventory = {row.site_id: row for row in db.execute(inventory_stmt)}
+    now = telemetry.utc_now()
+    sensor_health_by_site: dict[uuid.UUID, list[SensorHealth]] = defaultdict(list)
+    for sensor in db.scalars(select(Sensor).where(Sensor.organization_id == org_id)):
+        sensor_health_by_site[sensor.site_id].append(telemetry.sensor_health(sensor, now))
 
-    asset_site_map = {a.id: a.site_id for a in assets}
-    now = datetime.now(UTC)
+    site_items = []
+    for site in sites:
+        counts = inventory.get(site.id)
+        total = counts.total if counts else 0
+        verified = counts.verified if counts else 0
+        posture = calculate_posture(db, org_id, site.id, now=now)
+        sensor_summary = summarize_health(sensor_health_by_site[site.id])
+        site_items.append(SiteFleetOut(
+            site_id=site.id, site_name=site.name, industry=site.industry, timezone=site.timezone,
+            total_assets=total, verified_assets=verified,
+            verified_pct=round(verified / total * 100) if total else None,
+            sensors_total=sensor_summary.total, sensors_online=sensor_summary.online, sensor_health=sensor_summary,
+            open_total=posture.total_open, **posture.model_dump(),
+        ))
 
-    site_items: list[SiteFleetOut] = []
-    for s in sites:
-        s_assets = [a for a in assets if a.site_id == s.id]
-        s_verified = sum(1 for a in s_assets if a.is_verified)
-        s_ver_pct = int(round((s_verified / len(s_assets)) * 100)) if s_assets else 100
-        s_sensors = [sn for sn in sensors if sn.site_id == s.id]
-        s_online = sum(1 for sn in s_sensors if compute_connectivity(sn, now=now)[1])
-
-        s_risks = [r for r in open_risks if asset_site_map.get(r.asset_id) == s.id]
-        crit = sum(1 for r in s_risks if r.severity == "critical")
-        high = sum(1 for r in s_risks if r.severity == "high")
-        med = sum(1 for r in s_risks if r.severity == "medium")
-        low = sum(1 for r in s_risks if r.severity == "low")
-        unver_penalty = min(15, round((1.0 - (s_verified / len(s_assets))) * 15)) if s_assets else 0
-        deduction = crit * 18 + high * 10 + med * 4 + low * 1 + unver_penalty
-        score = max(0, min(100, 100 - deduction))
-        grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "F"
-
-        site_items.append(
-            SiteFleetOut(
-                site_id=s.id,
-                site_name=s.name,
-                industry=s.industry,
-                timezone=s.timezone,
-                total_assets=len(s_assets),
-                verified_assets=s_verified,
-                verified_pct=s_ver_pct,
-                sensors_total=len(s_sensors),
-                sensors_online=s_online,
-                open_critical=crit,
-                open_high=high,
-                open_total=len(s_risks),
-                health_score=score,
-                grade=grade,
-            )
-        )
-
-    avg_score = (
-        int(round(sum(i.health_score for i in site_items) / len(site_items)))
-        if site_items
-        else 100
-    )
+    scores = [item.health_score for item in site_items if item.health_score is not None]
+    org_posture = calculate_posture(db, org_id, now=now)
     return FleetOverviewOut(
         organization_id=org_id,
         organization_name=org.name if org else "",
         total_sites=len(site_items),
-        total_assets=len(assets),
-        total_open_risks=len(open_risks),
-        average_health_score=avg_score,
-        sites=site_items,
+        total_assets=sum(row.total for row in inventory.values()),
+        total_open_risks=org_posture.total_open,
+        average_health_score=round(sum(scores) / len(scores)) if scores else None,
+        scored_sites=len(scores), posture=org_posture, sites=site_items,
+        sensor_health=summarize_health(health for group in sensor_health_by_site.values() for health in group),
     )
-

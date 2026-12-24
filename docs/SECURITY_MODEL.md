@@ -36,4 +36,4 @@
 ## Kanıta Dayalı Risk ve Zafiyet Değerlendirmesi (Aşama 4–5 & Faz 11 — uygulandı)
 - Risk motoru yalnızca pasif gözlemlere ve doğrulanmış envanter kayıtlarına dayanır; aktif zafiyet taraması yapmaz.
 - 9 deterministik kural (`NEW_ASSET`, `UNKNOWN_OT_ASSET`, `UNEXPECTED_COMMUNICATION`, `UNAPPROVED_REMOTE_PATH`, `KNOWN_VULNERABILITY`, `ASSET_NOT_SEEN`, `PURDUE_VIOLATION`, `CLEARTEXT_OT_ADMIN`, `DANGEROUS_OT_COMMAND`) her bulguyu backend üzerindeki MITRE ATT&CK® for ICS taktik/teknik eşleşmesiyle zenginleştirir.
-- CVE eşleşmesi (`KNOWN_VULNERABILITY`) için cihazın `is_verified=True` olması şarttır; semantik firmware sürüm aralıkları (`<4.5.0`, `>=2.0.0,<2.9.4`, `2.9.*`, `*`) ve CISA ICS-CERT KEV kataloğu (`POST /api/v1/vulnerabilities/seed-kev`) desteklenir.
+- CVE eşleşmesi (`KNOWN_VULNERABILITY`) üretici, model ve firmware alanlarının ayrı teyidini gerektirir. Yerel katalog eşleşmesi ürün ve sürüm koşulunu kaydeder. Katalogdaki `FG-DEMO-*` örnekleri demo kökenli cihazlarla sınırlıdır. `POST /api/v1/vulnerabilities/seed-kev` yerleşik katalog girdilerini ekler. [TASK 07D.2A](TASK_07D2A_DATA_INTEGRITY.md)

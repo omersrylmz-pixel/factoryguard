@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from sensor.cli import run as run_sensor_normalizer
 from sensor.exporter.http_exporter import SensorExporter
+
+
+from tests.conftest import live_payload
 
 
 def test_e2e_real_pcap_to_normalizer_to_ingestion_to_risks_to_reports(
@@ -163,7 +167,7 @@ def test_rbac_matrix_across_all_modules(client, make_org, make_user, login):
         client.post(
             "/api/v1/vulnerabilities/catalog",
             json={
-                "cve_id": "CVE-2099-0001",
+                "cve_id": "FG-TEST-RBAC",
                 "vendor": "Siemens",
                 "product": "S7",
                 "affected_version": "1.0",
@@ -428,6 +432,17 @@ def test_phase3_baseline_approval_and_siem_cef_export(client, make_org, make_use
     assert "UNKNOWN_OT_ASSET" in cef_text
 
     # Fabrika güvenlik duruş endeksi ve toplu durum güncelleme kontrolü
+    assert client.patch(f"/api/v1/sensors/{sensor['id']}/source-profile", headers=h_admin,
+                        json={"source_profile": "live_zeek"}).status_code == 200
+    current_observation = client.post(
+        "/api/v1/ingest/batches",
+        headers={"X-Sensor-Token": sensor["sensor_token"]},
+        json=live_payload({"observations": [{
+            "observed_at": datetime.now(UTC).isoformat(),
+            "device": {"ip": graph_after["edges"][0]["source_ip"]},
+        }]}),
+    )
+    assert current_observation.status_code == 200
     r_posture = client.get("/api/v1/risks/posture", headers=h_admin)
     assert r_posture.status_code == 200
     posture = r_posture.json()
@@ -450,7 +465,7 @@ def test_audit_fixes_end_to_end_consistency_and_lifecycle(client, make_org, make
     3. Yalnızca `port_hint` olan trafik `UNKNOWN_OT_ASSET` tetiklemez.
     4. Cihaz listesi (`GET /assets`) ve detay (`GET /assets/{id}`) aynı `classification_label` ve `observed_protocols` döner.
     5. Baseline onaylama sahte `RiskFinding` üretmez; `AssetCommunication.is_baseline_approved` kolonunu günceller.
-    6. `ASSET_NOT_SEEN` (7+ gün görülmeyen cihaz) tetiklenir ve cihaz tekrar görüldüğünde otomatik `resolved` olur.
+    6. Kaynağı belirsiz gözlem `ASSET_NOT_SEEN` için güncel kapsama oluşturmaz.
     7. `GET /api/v1/risks/rules` 6 kuralı ve ağırlık modelini döndürür.
     """
     import base64
@@ -490,7 +505,7 @@ def test_audit_fixes_end_to_end_consistency_and_lifecycle(client, make_org, make
     plc_detail = client.get(f"/api/v1/assets/{modbus_plc['id']}", headers=h_admin).json()
     assert modbus_plc["classification_label"] == plc_detail["classification_label"]
     assert "modbus" in modbus_plc["observed_protocols"]
-    assert modbus_plc["last_sensor_id"] == sensor["id"]
+    assert modbus_plc["last_sensor_id"] is None
 
     # 2. İkili PCAP üzerinden Modbus WRITE (FC 6) -> Risk bulgusu uçtan uca oluşmalı
     eth = bytes.fromhex("001b1b112233" "000e8c445566" "0800")
@@ -534,7 +549,7 @@ def test_audit_fixes_end_to_end_consistency_and_lifecycle(client, make_org, make
     assert risks_after["total"] == risks_before_count
     assert not any("Onaylı Baseline Akışı" in r["title"] for r in risks_after["items"])
 
-    # 6. ASSET_NOT_SEEN: 10 gün sonraki bir gözlem gönderildiğinde eski cihazlar için ASSET_NOT_SEEN oluşmalı
+    # 6. Kaynağı belirsiz ve demo kayıtları yeni pasif sensör kapsamı oluşturmaz.
     r_future = client.post(
         "/api/v1/ingest/observations",
         json={
@@ -550,29 +565,7 @@ def test_audit_fixes_end_to_end_consistency_and_lifecycle(client, make_org, make
     )
     assert r_future.status_code == 200
     stale_risks = client.get("/api/v1/risks?rule_key=ASSET_NOT_SEEN&status=open", headers=h_admin).json()["items"]
-    assert len(stale_risks) >= 1
-    assert stale_risks[0]["evidence"]["rule_id"] == "FG-RULE-006"
-
-    # Cihaz tekrar görüldüğünde ASSET_NOT_SEEN otomatik olarak 'resolved' olmalı
-    stale_asset_ip = stale_risks[0]["asset_ip"]
-    client.post(
-        "/api/v1/ingest/observations",
-        json={
-            "observations": [
-                {
-                    "observed_at": "2026-11-20T00:05:00Z",
-                    "device": {"ip": stale_asset_ip},
-                    "evidence": {"source_logs": ["conn.log"]},
-                }
-            ]
-        },
-        headers=h_sensor,
-    )
-    stale_for_asset = client.get(
-        f"/api/v1/risks?asset_id={stale_risks[0]['asset_id']}&rule_key=ASSET_NOT_SEEN&status=open",
-        headers=h_admin,
-    ).json()["items"]
-    assert stale_for_asset == []
+    assert stale_risks == []
 
     # 7. Kural kataloğu uç noktası
     rules_cat = client.get("/api/v1/risks/rules", headers=h_admin)

@@ -5,6 +5,7 @@
  * - Refresh token HttpOnly cookie'dedir; JS erişemez. 401 alınınca bir kez sessizce yenilenir.
  * - Aktif organizasyon X-Organization-ID başlığıyla gönderilir.
  */
+import { tx } from "../i18n";
 import type { TokenResponse } from "../types/api";
 
 const BASE = "/api/v1";
@@ -46,7 +47,7 @@ export function refreshSession(): Promise<TokenResponse | null> {
   return refreshing;
 }
 
-function formatDetail(detail: unknown, status: number): string {
+function formatDetail(detail: unknown): string {
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) {
     return detail
@@ -56,15 +57,17 @@ function formatDetail(detail: unknown, status: number): string {
       })
       .join("; ");
   }
-  return `İstek başarısız (HTTP ${status})`;
+  return tx("İstek başarısız", "Request failed");
 }
 
 interface Options {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
+  signal?: AbortSignal;
 }
 
 export async function api<T>(path: string, opts: Options = {}, retry = true): Promise<T> {
+  opts.signal?.throwIfAborted();
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
@@ -78,9 +81,11 @@ export async function api<T>(path: string, opts: Options = {}, retry = true): Pr
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
+      signal: opts.signal,
     });
   } catch {
-    throw new ApiError(0, "Sunucuya ulaşılamıyor. Backend çalışıyor mu?");
+    opts.signal?.throwIfAborted();
+    throw new ApiError(0, tx("Sunucuya ulaşılamıyor.", "The server is unreachable."));
   }
 
   if (res.status === 401 && retry && !path.startsWith("/auth/")) {
@@ -94,7 +99,7 @@ export async function api<T>(path: string, opts: Options = {}, retry = true): Pr
     } catch {
       /* gövde JSON değil */
     }
-    throw new ApiError(res.status, formatDetail(detail, res.status));
+    throw new ApiError(res.status, formatDetail(detail));
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -115,7 +120,7 @@ export async function apiDownload(path: string, fallbackFilename: string, retry 
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError(0, "Sunucuya ulaşılamıyor. Backend çalışıyor mu?");
+    throw new ApiError(0, tx("Sunucuya ulaşılamıyor.", "The server is unreachable."));
   }
 
   if (res.status === 401 && retry && !path.startsWith("/auth/")) {
@@ -129,7 +134,7 @@ export async function apiDownload(path: string, fallbackFilename: string, retry 
     } catch {
       /* gövde JSON değil */
     }
-    throw new ApiError(res.status, formatDetail(detail, res.status));
+    throw new ApiError(res.status, formatDetail(detail));
   }
 
   const blob = await res.blob();
@@ -169,7 +174,7 @@ export async function apiBinaryUpload<T>(path: string, file: File, retry = true)
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError(0, "Sunucuya ulaşılamıyor. Backend çalışıyor mu?");
+    throw new ApiError(0, tx("Sunucuya ulaşılamıyor.", "The server is unreachable."));
   }
 
   if (res.status === 401 && retry && !path.startsWith("/auth/")) {
@@ -183,7 +188,7 @@ export async function apiBinaryUpload<T>(path: string, file: File, retry = true)
     } catch {
       /* gövde JSON değil */
     }
-    throw new ApiError(res.status, formatDetail(detail, res.status));
+    throw new ApiError(res.status, formatDetail(detail));
   }
   return (await res.json()) as T;
 }

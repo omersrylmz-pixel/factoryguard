@@ -1,3 +1,4 @@
+import { INDUSTRIES } from "../components/assetTaxonomy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import {
@@ -102,8 +103,8 @@ export default function SettingsPage() {
   const maintenanceMut = useMutation({
     mutationFn: (days: number) =>
       api<MaintenanceRunOut>(
-        `/organizations/${activeOrg!.id}/maintenance/run?retention_days=${days}`,
-        { method: "POST" },
+        `/organizations/${activeOrg!.id}/maintenance/run`,
+        { method: "POST", body: { retention_days: days } },
       ),
     onSuccess: async (res) => {
       setMaintenanceResult(res);
@@ -409,21 +410,21 @@ export default function SettingsPage() {
         {orgQuery.data && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-3">
-              <div className="rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="rounded-[4px] border border-fg-border bg-fg-elevated p-3">
                 <div className="text-[11px] font-medium text-slate-400 uppercase">
                   {t("Organizasyon Adı", "Organization Name")}
                 </div>
-                <div className="mt-1 text-sm font-bold text-[#1C2434]">{orgQuery.data.name}</div>
+                <div className="mt-1 text-sm font-bold text-fg-text">{orgQuery.data.name}</div>
               </div>
-              <div className="rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="rounded-[4px] border border-fg-border bg-fg-elevated p-3">
                 <div className="text-[11px] font-medium text-slate-400 uppercase">
                   {t("Lisans Planı & Rol", "License Plan & Role")}
                 </div>
-                <div className="mt-1 font-mono text-sm font-semibold text-[#0D9488]">
+                <div className="mt-1 font-mono text-sm font-semibold text-fg-accent">
                   {planUpper} · {ROLE_LABEL[orgQuery.data.role]}
                 </div>
               </div>
-              <div className="rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="rounded-[4px] border border-fg-border bg-fg-elevated p-3">
                 <div className="text-[11px] font-medium text-slate-400 uppercase">
                   {t("Oluşturulma Tarihi", "Created At")}
                 </div>
@@ -466,7 +467,7 @@ export default function SettingsPage() {
           {canAdmin && (
             <form
               onSubmit={handleCreateSite}
-              className="grid grid-cols-1 gap-3 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-4"
+              className="grid grid-cols-1 gap-3 rounded-[4px] border border-fg-border bg-fg-elevated p-4 sm:grid-cols-4"
             >
               <Field label={t("Fabrika Adı *", "Site Name *")}>
                 <Input
@@ -478,10 +479,14 @@ export default function SettingsPage() {
               </Field>
               <Field label={t("Endüstri / Sektör", "Industry / Sector")}>
                 <Input
-                  placeholder={t("Örn: Otomotiv & Yan Sanayi", "e.g. Automotive Manufacturing")}
+                  list="site-industry-options"
+                  placeholder={t("Belirtilmedi", "Unspecified")}
                   value={siteIndustry}
                   onChange={(e) => setSiteIndustry(e.target.value)}
                 />
+                <datalist id="site-industry-options">
+                  {Object.entries(INDUSTRIES).map(([id, [tr, en]]) => <option key={id} value={id} label={t(tr, en)} />)}
+                </datalist>
               </Field>
               <Field label={t("Zaman Dilimi", "Timezone")}>
                 <Input
@@ -507,7 +512,7 @@ export default function SettingsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-3">{t("Fabrika Adı", "Site Name")}</th>
                     <th className="px-4 py-3">{t("Sektör", "Industry")}</th>
@@ -518,9 +523,10 @@ export default function SettingsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {sites.map((s) => (
-                    <tr key={s.id} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-3 font-semibold text-[#1C2434]">{s.name}</td>
-                      <td className="px-4 py-3 text-slate-600">{s.industry ?? "—"}</td>
+                    <tr key={s.id} className="hover:bg-fg-elevated">
+                      <td className="px-4 py-3 font-semibold text-fg-text">{s.name}</td>
+                      <td className="px-4 py-3 text-fg-secondary">{s.industry && Object.hasOwn(INDUSTRIES, s.industry)
+                        ? t(INDUSTRIES[s.industry as keyof typeof INDUSTRIES][0], INDUSTRIES[s.industry as keyof typeof INDUSTRIES][1]) : s.industry ?? "—"}</td>
                       <td className="px-4 py-3 font-mono text-slate-600">{s.timezone}</td>
                       <td className="px-4 py-3 font-mono text-slate-500">
                         {formatDate(s.created_at)}
@@ -561,7 +567,7 @@ export default function SettingsPage() {
           {canAdmin && sites.length > 0 && (
             <form
               onSubmit={handleCreateZone}
-              className="grid grid-cols-1 gap-3 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-5"
+              className="grid grid-cols-1 gap-3 rounded-[4px] border border-fg-border bg-fg-elevated p-4 sm:grid-cols-5"
             >
               <Field label={t("Fabrika *", "Site *")}>
                 <Select value={effectiveSiteId} onChange={(e) => setZoneSiteId(e.target.value)}>
@@ -616,7 +622,7 @@ export default function SettingsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-3">{t("Bölge Adı", "Zone Name")}</th>
                     <th className="px-4 py-3">{t("Fabrika", "Site")}</th>
@@ -629,8 +635,8 @@ export default function SettingsPage() {
                   {zones.map((z) => {
                     const site = sites.find((s) => s.id === z.site_id);
                     return (
-                      <tr key={z.id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 font-semibold text-[#1C2434]">{z.name}</td>
+                      <tr key={z.id} className="hover:bg-fg-elevated">
+                        <td className="px-4 py-3 font-semibold text-fg-text">{z.name}</td>
                         <td className="px-4 py-3 text-slate-600">{site?.name ?? "—"}</td>
                         <td className="px-4 py-3">
                           <CriticalityBadge value={z.criticality} />
@@ -670,7 +676,7 @@ export default function SettingsPage() {
           <div className="space-y-4">
             <form
               onSubmit={handleAddMember}
-              className="grid grid-cols-1 gap-3 rounded-[4px] border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:grid-cols-5"
+              className="grid grid-cols-1 gap-3 rounded-[4px] border border-fg-border bg-fg-elevated p-4 sm:grid-cols-5"
             >
               <Field label={t("Ad Soyad *", "Full Name *")}>
                 <Input
@@ -725,7 +731,7 @@ export default function SettingsPage() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                     <tr>
                       <th className="px-4 py-3">{t("Ad Soyad", "Full Name")}</th>
                       <th className="px-4 py-3">{t("E-posta", "Email")}</th>
@@ -736,8 +742,8 @@ export default function SettingsPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
                     {(membersQuery.data ?? []).map((m) => (
-                      <tr key={m.user_id} className="hover:bg-[#F8FAFC]">
-                        <td className="px-4 py-3 font-semibold text-[#1C2434]">{m.full_name}</td>
+                      <tr key={m.user_id} className="hover:bg-fg-elevated">
+                        <td className="px-4 py-3 font-semibold text-fg-text">{m.full_name}</td>
                         <td className="px-4 py-3 font-mono text-slate-600">{m.email}</td>
                         <td className="px-4 py-3">
                           <Badge tone="teal">{ROLE_LABEL[m.role]}</Badge>
@@ -1012,7 +1018,7 @@ export default function SettingsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-5 py-3">{t("Zaman", "Timestamp")}</th>
                     <th className="px-4 py-3">{t("İşlem", "Action")}</th>
@@ -1025,12 +1031,12 @@ export default function SettingsPage() {
                   {auditQuery.data!.items.map((a) => {
                     const entries = formatMetadataEntries(a.metadata);
                     return (
-                      <tr key={a.id} className="hover:bg-[#F8FAFC]">
+                      <tr key={a.id} className="hover:bg-fg-elevated">
                         <td className="px-5 py-2.5 font-mono whitespace-nowrap text-slate-500">
                           {formatDate(a.created_at)}
                         </td>
                         <td className="px-4 py-2.5">
-                          <span className="font-semibold text-[#1C2434]">
+                          <span className="font-semibold text-fg-text">
                             {formatAuditAction(a.action)}
                           </span>
                         </td>
@@ -1055,7 +1061,7 @@ export default function SettingsPage() {
                                 <span
                                   key={item.k}
                                   title={`${item.k}: ${item.full}`}
-                                  className="inline-flex items-center gap-1 rounded-[3px] border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] text-[#1C2434]"
+                                  className="inline-flex items-center gap-1 rounded-[3px] border border-fg-border bg-fg-elevated px-2 py-0.5 font-mono text-[11px] text-fg-text"
                                 >
                                   <span className="text-slate-500">{item.k}:</span>
                                   <span>{item.v}</span>

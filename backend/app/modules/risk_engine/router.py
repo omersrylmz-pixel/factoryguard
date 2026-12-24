@@ -9,20 +9,27 @@ Desteklenen uç noktalar:
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
 
 from app.core.deps import DbSession, Tenant, TenantContext, client_ip, require_role
-from app.models import Asset, RiskFinding
+from app.models import Asset, AuditLog, RiskFinding
+from app.modules.risk_engine.presentation import DATA, searchable_title, short_title
+from app.modules.risk_engine.posture import RiskPostureOut, calculate_posture
 from app.models.risk import RISK_STATUSES
 from app.modules.audit.service import record
-from app.modules.risk_engine.scoring import DEFAULT_WEIGHTS
+from app.modules.risk_engine.lifecycle import LIFECYCLE_PREFIX, MANUAL_ACTION, set_status
+from app.modules.risk_engine.scoring import DEFAULT_WEIGHTS, SCORING_MODEL_VERSION
 from app.modules.risk_engine.service import RULE_CATALOG, evaluate_organization_risks
+from app.modules.ingestion.provenance import EvidenceScope, OPEN_FINDING_STATUSES, finding_scope, finding_source, operational_inventory
+from app.modules.vulnerabilities.integrity import current_finding_evidence, evidence_status
+from app.modules.sensors import telemetry
 
 router = APIRouter(prefix="/risks", tags=["risks"])
 
@@ -30,6 +37,8 @@ AnalystTenant = Annotated[TenantContext, Depends(require_role("analyst"))]
 
 
 class RiskFindingOut(BaseModel):
+    evidence_status: str = "current"
+    observation_scope: str = "unknown"
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -40,10 +49,14 @@ class RiskFindingOut(BaseModel):
     site_id: uuid.UUID | None = None
     rule_key: str
     title: str
+    short_title: dict[str, str] | None = None
+    source_asset_name: str | None = None
+    target_asset_name: str | None = None
     description: str
     severity: str
     score: int
     confidence: float
+    score_explanation: dict[str, Any] | None = None
     evidence: dict[str, Any]
     recommendation: str
     status: str
@@ -54,6 +67,19 @@ class RiskFindingOut(BaseModel):
 
 class RiskPage(BaseModel):
     items: list[RiskFindingOut]
+    total: int
+
+
+class RiskHistoryEvent(BaseModel):
+    id: uuid.UUID
+    occurred_at: datetime
+    action: str
+    user_id: uuid.UUID | None
+    metadata: dict[str, Any]
+
+
+class RiskHistoryPage(BaseModel):
+    items: list[RiskHistoryEvent]
     total: int
 
 
@@ -96,22 +122,6 @@ class RiskBulkStatusOut(BaseModel):
     new_status: str
 
 
-class RiskPostureOut(BaseModel):
-    health_score: int
-    grade: str
-    status_label: str
-    open_critical: int
-    open_high: int
-    open_medium: int
-    open_low: int
-    total_open: int
-    verified_asset_ratio: float
-    formula_explanation: str = (
-        "100 - (critical*18 + high*9 + medium*4 + low*1 + round((1 - verified_asset_ratio)*15))"
-    )
-    penalty_breakdown: dict[str, int] = {}
-
-
 class RiskRuleDefinitionOut(BaseModel):
     rule_id: str
     rule_key: str
@@ -127,12 +137,21 @@ class RiskRuleDefinitionOut(BaseModel):
 
 
 class RiskRulesCatalogOut(BaseModel):
+    scoring_model_version: str = SCORING_MODEL_VERSION
+    scoring_method: str = "heuristic"
     scoring_weights: dict[str, int]
     rules: list[RiskRuleDefinitionOut]
 
 
-def _to_risk_out(finding: RiskFinding, asset: Asset | None) -> RiskFindingOut:
+def _to_risk_out(finding: RiskFinding, asset: Asset | None, endpoint_names: dict[str, str | None] | None = None) -> RiskFindingOut:
+    evidence = finding.evidence or {}
+    scoring = evidence.get("scoring")
+    data = evidence.get("supporting_data")
+    data = data if isinstance(data, dict) else {}
+    endpoint_names = endpoint_names or {}
     return RiskFindingOut(
+        evidence_status=evidence_status(finding),
+        observation_scope=finding_scope(evidence),
         id=finding.id,
         organization_id=finding.organization_id,
         asset_id=finding.asset_id,
@@ -141,10 +160,15 @@ def _to_risk_out(finding: RiskFinding, asset: Asset | None) -> RiskFindingOut:
         site_id=asset.site_id if asset else None,
         rule_key=finding.rule_key,
         title=finding.title,
+        short_title=short_title(finding),
+        source_asset_name=endpoint_names.get(str(data.get("source_asset_id"))),
+        target_asset_name=endpoint_names.get(str(data.get("target_asset_id"))),
         description=finding.description,
         severity=finding.severity,
         score=finding.score,
         confidence=finding.confidence,
+        score_explanation={**scoring, "evaluated_at": evidence.get("evaluated_at"),
+                           "contributions": evidence.get("score_breakdown")} if isinstance(scoring, dict) else None,
         evidence=finding.evidence,
         recommendation=finding.recommendation,
         status=finding.status,
@@ -154,16 +178,58 @@ def _to_risk_out(finding: RiskFinding, asset: Asset | None) -> RiskFindingOut:
     )
 
 
-def _get_finding_or_404(db: Session, ctx: TenantContext, finding_id: uuid.UUID) -> RiskFinding:
-    finding = db.scalar(
-        select(RiskFinding).where(
-            RiskFinding.id == finding_id,
-            RiskFinding.organization_id == ctx.organization_id,
-        )
+def _get_finding_or_404(db: Session, ctx: TenantContext, finding_id: uuid.UUID, *, lock: bool = False) -> RiskFinding:
+    stmt = select(RiskFinding).where(
+        RiskFinding.id == finding_id,
+        RiskFinding.organization_id == ctx.organization_id,
     )
+    finding = db.scalar(stmt.with_for_update() if lock else stmt)
     if finding is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Risk bulgusu bulunamadı")
     return finding
+
+
+def _decision_reason(old: str, new: str) -> str:
+    if old == new:
+        return "user_note_updated"
+    if new == "resolved":
+        return "manual_resolution"
+    if new == "open":
+        return "manual_reopening"
+    if new == "investigating":
+        return "review_started"
+    return "manual_disposition"
+
+
+def _filter_scope(stmt, organization_id, scope, status_key=None):
+    stmt = stmt.where(RiskFinding.organization_id == organization_id)
+    if status_key:
+        stmt = stmt.where(RiskFinding.status.in_(OPEN_FINDING_STATUSES) if status_key == "active" else RiskFinding.status == status_key)
+        if status_key in (*OPEN_FINDING_STATUSES, "active"):
+            stmt = stmt.where(current_finding_evidence())
+    if scope != "all":
+        stmt = stmt.where(finding_source() == scope)
+    if scope == "sensor":
+        stmt = stmt.where(operational_inventory())
+    return stmt
+
+
+def _asset_labels(db, org_id, values):
+    ids = set()
+    for value in values:
+        if isinstance(value, uuid.UUID):
+            ids.add(value)
+        elif isinstance(value, str):
+            try:
+                ids.add(uuid.UUID(value))
+            except ValueError:
+                continue
+    if not ids:
+        return {}
+    rows = db.execute(select(Asset.id, Asset.name, Asset.hostname, Asset.ip_address).where(
+        Asset.organization_id == org_id, Asset.id.in_(ids)
+    ))
+    return {str(row.id): (row.name or row.hostname, row.ip_address) for row in rows}
 
 
 @router.get("", response_model=RiskPage)
@@ -178,32 +244,91 @@ def list_risks(
     since: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    scope: EvidenceScope = "all",
+    before: datetime | None = None,
+    q: Annotated[str | None, Query(max_length=255)] = None,
+    device: Annotated[str | None, Query(max_length=128)] = None,
+    protocol: Annotated[str | None, Query(max_length=128)] = None,
+    sort: Literal["score", "severity", "title", "status", "last"] = "score",
+    direction: Literal["asc", "desc"] = "desc",
+    language: Literal["tr", "en"] = "tr",
 ):
-    stmt = (
-        select(RiskFinding, Asset)
-        .join(Asset, Asset.id == RiskFinding.asset_id)
-        .where(RiskFinding.organization_id == ctx.organization_id)
-    )
+    status_key = status.strip().lower().replace(" ", "_") if status else None
+    stmt = _filter_scope(select(RiskFinding, Asset).join(Asset, Asset.id == RiskFinding.asset_id),
+                         ctx.organization_id, scope, status_key)
     if site_id is not None:
         stmt = stmt.where(Asset.site_id == site_id)
     if asset_id is not None:
         stmt = stmt.where(RiskFinding.asset_id == asset_id)
     if severity:
         stmt = stmt.where(RiskFinding.severity == severity.strip().lower())
-    if status:
-        stmt = stmt.where(RiskFinding.status == status.strip().lower().replace(" ", "_"))
     if rule_key:
         stmt = stmt.where(RiskFinding.rule_key == rule_key.strip().upper())
     if since is not None:
         stmt = stmt.where(RiskFinding.last_seen_at >= since)
+    if before is not None:
+        stmt = stmt.where(RiskFinding.last_seen_at < before)
+    if protocol:
+        stmt = stmt.where(func.lower(DATA["protocol"].astext) == protocol.lower())
+    device_columns = (cast(RiskFinding.asset_id, String), Asset.ip_address, DATA["source_asset_id"].astext,
+                      DATA["target_asset_id"].astext, DATA["source_ip"].astext, DATA["target_ip"].astext)
+    if device:
+        stmt = stmt.where(or_(*(field == device for field in device_columns)))
+    if q and (term := q.strip()):
+        endpoint = aliased(Asset)
+        endpoint_matches = select(endpoint.id).where(
+            endpoint.organization_id == ctx.organization_id,
+            cast(endpoint.id, String).in_((DATA["source_asset_id"].astext, DATA["target_asset_id"].astext)),
+            or_(endpoint.name.icontains(term, autoescape=True), endpoint.hostname.icontains(term, autoescape=True)),
+        ).exists()
+        rule_ids = [rule["rule_key"] for rule in RULE_CATALOG.values() if term.lower() in rule["rule_id"].lower()]
+        fields = (RiskFinding.title, RiskFinding.rule_key, RiskFinding.evidence["rule_id"].astext, Asset.name, Asset.hostname,
+                  DATA["source_name"].astext, DATA["target_name"].astext, DATA["protocol"].astext, DATA["cve_id"].astext,
+                  searchable_title("tr"), searchable_title("en"), *device_columns)
+        stmt = stmt.where(or_(endpoint_matches, RiskFinding.rule_key.in_(rule_ids),
+                              *(field.icontains(term, autoescape=True) for field in fields)))
+    sort_column = {
+        "score": RiskFinding.score,
+        "severity": case({"critical": 4, "high": 3, "medium": 2, "low": 1}, value=RiskFinding.severity, else_=0),
+        "title": func.lower(searchable_title(language)),
+        "status": RiskFinding.status,
+        "last": RiskFinding.last_seen_at,
+    }[sort]
+    total = db.scalar(select(func.count()).select_from(stmt.with_only_columns(RiskFinding.id).subquery())) or 0
+    rows = db.execute(stmt.order_by(sort_column.asc() if direction == "asc" else sort_column.desc(),
+                                   RiskFinding.last_seen_at.desc(), RiskFinding.id).limit(limit).offset(offset)).all()
+    endpoint_ids = []
+    for finding, _ in rows:
+        data = (finding.evidence or {}).get("supporting_data")
+        if isinstance(data, dict):
+            endpoint_ids.extend((data.get("source_asset_id"), data.get("target_asset_id")))
+    names = {key: label for key, (label, _) in _asset_labels(db, ctx.organization_id, endpoint_ids).items()}
+    return RiskPage(items=[_to_risk_out(f, a, names) for f, a in rows], total=total)
 
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.execute(
-        stmt.order_by(RiskFinding.score.desc(), RiskFinding.last_seen_at.desc())
-        .limit(limit)
-        .offset(offset)
-    ).all()
-    return RiskPage(items=[_to_risk_out(f, a) for f, a in rows], total=total)
+
+@router.get("/filters")
+def risk_filters(db: DbSession, ctx: Tenant, scope: EvidenceScope = "all",
+                 status: str | None = None):
+    status_key = status.strip().lower().replace(" ", "_") if status else None
+    def base(*columns):
+        return _filter_scope(select(*columns).select_from(RiskFinding).join(Asset, Asset.id == RiskFinding.asset_id),
+                             ctx.organization_id, scope, status_key)
+    protocol = func.lower(DATA["protocol"].astext)
+    protocols = db.scalars(base(protocol).where(protocol != "").distinct().order_by(protocol)).all()
+    source = func.coalesce(func.nullif(DATA["source_asset_id"].astext, ""), DATA["source_ip"].astext)
+    target = func.coalesce(func.nullif(DATA["target_asset_id"].astext, ""), DATA["target_ip"].astext)
+    devices = db.execute(base(cast(RiskFinding.asset_id, String), Asset.ip_address).union(
+        base(source, DATA["source_ip"].astext).where(source != ""),
+        base(target, DATA["target_ip"].astext).where(target != ""),
+    )).all()
+    labels = _asset_labels(db, ctx.organization_id, (key for key, _ in devices))
+    found = {}
+    for key, recorded_ip in devices:
+        name, ip = labels.get(key, (None, None))
+        ip = ip or recorded_ip
+        if key and (name or ip):
+            found[key] = {"value": key, "name": name, "ip": ip}
+    return {"protocols": protocols, "devices": sorted(found.values(), key=lambda item: item["value"])}
 
 
 @router.get("/rules", response_model=RiskRulesCatalogOut)
@@ -227,67 +352,7 @@ def get_risk_posture(
     ctx: Tenant,
     site_id: uuid.UUID | None = None,
 ):
-    """Fabrika siber güvenlik duruş puanını (0-100) ve harf notunu (A-F) hesaplar."""
-    stmt = (
-        select(RiskFinding)
-        .join(Asset, Asset.id == RiskFinding.asset_id)
-        .where(
-            RiskFinding.organization_id == ctx.organization_id,
-            RiskFinding.status.in_(("open", "investigating")),
-        )
-    )
-    if site_id is not None:
-        stmt = stmt.where(Asset.site_id == site_id)
-    open_findings = list(db.scalars(stmt).all())
-
-    asset_stmt = select(Asset).where(Asset.organization_id == ctx.organization_id)
-    if site_id is not None:
-        asset_stmt = asset_stmt.where(Asset.site_id == site_id)
-    assets = list(db.scalars(asset_stmt).all())
-
-    c_crit = sum(1 for f in open_findings if f.severity == "critical")
-    c_high = sum(1 for f in open_findings if f.severity == "high")
-    c_med = sum(1 for f in open_findings if f.severity == "medium")
-    c_low = sum(1 for f in open_findings if f.severity == "low")
-
-    penalty = (c_crit * 18) + (c_high * 9) + (c_med * 4) + (c_low * 1)
-    verified_ratio = (
-        round(sum(1 for a in assets if a.is_verified) / len(assets), 2)
-        if assets
-        else 1.0
-    )
-    unverified_penalty = int((1.0 - verified_ratio) * 15) if assets else 0
-    health_score = max(0, min(100, 100 - penalty - unverified_penalty))
-
-    if health_score >= 90:
-        grade, label = "A", "Güçlü OT Güvenlik Duruşu"
-    elif health_score >= 75:
-        grade, label = "B", "İyi Duruş · Sınırlı Açık Bulgular"
-    elif health_score >= 60:
-        grade, label = "C", "Orta Risk · İnceleme Gerekiyor"
-    elif health_score >= 40:
-        grade, label = "D", "Yüksek Risk · Acil Müdahale Önerilir"
-    else:
-        grade, label = "F", "Kritik Risk · Üretim Ağı Maruziyeti"
-
-    return RiskPostureOut(
-        health_score=health_score,
-        grade=grade,
-        status_label=label,
-        open_critical=c_crit,
-        open_high=c_high,
-        open_medium=c_med,
-        open_low=c_low,
-        total_open=len(open_findings),
-        verified_asset_ratio=verified_ratio,
-        penalty_breakdown={
-            "critical_findings_penalty": c_crit * 18,
-            "high_findings_penalty": c_high * 9,
-            "medium_findings_penalty": c_med * 4,
-            "low_findings_penalty": c_low * 1,
-            "unverified_inventory_penalty": unverified_penalty,
-        },
-    )
+    return calculate_posture(db, ctx.organization_id, site_id)
 
 
 @router.post("/bulk-status", response_model=RiskBulkStatusOut)
@@ -304,23 +369,18 @@ def bulk_update_risk_status(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
 
     stmt = select(RiskFinding).where(RiskFinding.organization_id == ctx.organization_id)
-    if body.finding_ids:
+    if body.finding_ids is not None:
         stmt = stmt.where(RiskFinding.id.in_(body.finding_ids))
     else:
         stmt = stmt.where(RiskFinding.status == body.filter_status.strip().lower())
 
-    findings = list(db.scalars(stmt).all())
-    now = datetime.now(UTC)
+    findings = list(db.scalars(stmt.order_by(RiskFinding.id).with_for_update()).all())
+    now = telemetry.utc_now()
     updated = 0
     for f in findings:
-        if f.status != target_status:
-            f.status = target_status
-            f.resolved_at = now if target_status in ("resolved", "false_positive", "accepted") else None
-            if body.resolution_note:
-                ev = dict(f.evidence or {})
-                ev["resolution_note"] = body.resolution_note
-                f.evidence = ev
-            updated += 1
+        updated += int(set_status(db, f, target_status, at=now, event="user_decision",
+                                  reason=_decision_reason(f.status, target_status), user_id=ctx.user.id,
+                                  note=body.resolution_note, ip_address=client_ip(request)))
 
     if updated > 0:
         record(
@@ -346,7 +406,30 @@ def bulk_update_risk_status(
 def get_risk(finding_id: uuid.UUID, db: DbSession, ctx: Tenant):
     finding = _get_finding_or_404(db, ctx, finding_id)
     asset = db.get(Asset, finding.asset_id)
-    return _to_risk_out(finding, asset)
+    data = (finding.evidence or {}).get("supporting_data")
+    ids = (data.get("source_asset_id"), data.get("target_asset_id")) if isinstance(data, dict) else ()
+    names = {key: label for key, (label, _) in _asset_labels(db, ctx.organization_id, ids).items()}
+    return _to_risk_out(finding, asset, names)
+
+
+@router.get("/{finding_id}/history", response_model=RiskHistoryPage)
+def get_risk_history(
+    finding_id: uuid.UUID, db: DbSession, ctx: Tenant,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> RiskHistoryPage:
+    _get_finding_or_404(db, ctx, finding_id)
+    stmt = select(AuditLog).where(
+        AuditLog.organization_id == ctx.organization_id, AuditLog.target_type == "risk_finding",
+        AuditLog.target_id == str(finding_id),
+        or_(AuditLog.action.startswith(LIFECYCLE_PREFIX),
+            AuditLog.action.in_((MANUAL_ACTION, "catalog.integrity.annotate", "catalog.integrity.rollback"))),
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit).offset(offset))
+    return RiskHistoryPage(items=[RiskHistoryEvent(
+        id=row.id, occurred_at=row.created_at, action=row.action, user_id=row.user_id, metadata=row.meta or {},
+    ) for row in rows], total=total)
 
 
 @router.patch("/{finding_id}", response_model=RiskFindingOut)
@@ -358,36 +441,10 @@ def update_risk_status(
     db: DbSession,
     ctx: AnalystTenant,
 ):
-    finding = _get_finding_or_404(db, ctx, finding_id)
-    old_status = finding.status
-    new_status = body.status
-
-    if old_status != new_status or body.resolution_note:
-        finding.status = new_status
-        if new_status in ("resolved", "false_positive", "accepted"):
-            finding.resolved_at = datetime.now(UTC)
-        else:
-            finding.resolved_at = None
-        if body.resolution_note:
-            ev = dict(finding.evidence or {})
-            ev["resolution_note"] = body.resolution_note
-            finding.evidence = ev
-
-        record(
-            db,
-            "risk.status_change",
-            user_id=ctx.user.id,
-            organization_id=ctx.organization_id,
-            target_type="risk_finding",
-            target_id=finding.id,
-            metadata={
-                "rule_key": finding.rule_key,
-                "asset_id": str(finding.asset_id),
-                "old_status": old_status,
-                "new_status": new_status,
-            },
-            ip_address=client_ip(request),
-        )
+    finding = _get_finding_or_404(db, ctx, finding_id, lock=True)
+    if set_status(db, finding, body.status, at=telemetry.utc_now(), event="user_decision",
+                  reason=_decision_reason(finding.status, body.status), user_id=ctx.user.id,
+                  note=body.resolution_note, ip_address=client_ip(request)):
         db.commit()
 
     asset = db.get(Asset, finding.asset_id)

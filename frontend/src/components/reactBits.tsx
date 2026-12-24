@@ -8,15 +8,6 @@ import {
   type ReactNode,
 } from "react";
 
-/**
- * React Bits + GSAP Endüstriyel UI Bileşen Koleksiyonu:
- * 1. SpotlightCard — Fare hareketini takip eden radyal ışık yansıması ve parlak kenarlık
- * 2. CountUp — GSAP tabanlı akıcı sayısal telemetri sayacı (`12`, `65/100`, `%90` vb. değerleri destekler)
- * 3. DecryptedText — IP, MAC, seri no ve SHA-256 parmak izleri için siber-kripto karakter çözülme efekti
- * 4. InteractiveDotGrid — Giriş, Topoloji ve Cihaz Şasisi için fareye duyarlı teknik siber güvenlik ızgarası
- * 5. StaggerStage — Sayfa geçişlerinde kartların GSAP timeline ile kademeli (stagger) sahneye girişi
- */
-
 const SPOTLIGHT_COLORS: Record<
   "teal" | "emerald" | "amber" | "red" | "navy" | "slate",
   string
@@ -71,155 +62,24 @@ export function SpotlightCard({
   );
 }
 
-/**
- * React Bits + GSAP CountUp:
- * `12`, `28`, `65/100`, `0/100`, `%90` gibi sayısal veya ön/son ekli metrikleri
- * GSAP ile 0'dan hedef değere akıcı şekilde saydırır.
- */
-export function CountUp({ value }: { value: ReactNode }) {
-  const spanRef = useRef<HTMLSpanElement>(null);
-  const rawStr = typeof value === "number" ? String(value) : typeof value === "string" ? value : null;
+export function MetricValue({ value }: { value: string | number }) {
+  const span = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (!rawStr || !spanRef.current) return;
-    // Ön ek (ör. "%"), ana tam sayı ve son ek (ör. "/100") ayrıştır
-    const match = rawStr.match(/^([^0-9]*)(\d+)(.*)$/);
-    if (!match) return;
-
-    const [, prefix, numPart, suffix] = match;
-    const target = Number(numPart);
-    if (!Number.isFinite(target)) return;
-
-    const state = { current: 0 };
-    const tween = gsap.to(state, {
-      current: target,
-      duration: 0.65,
-      ease: "power2.out",
-      onUpdate: () => {
-        if (spanRef.current) {
-          spanRef.current.textContent = `${prefix}${Math.round(state.current)}${suffix}`;
-        }
-      },
+    if (!span.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const tween = gsap.fromTo(span.current, { opacity: 0.75 }, {
+      opacity: 1,
+      duration: 0.15,
+      clearProps: "opacity",
     });
+    return () => { tween.kill(); };
+  }, [value]);
 
-    return () => {
-      tween.kill();
-    };
-  }, [rawStr]);
-
-  if (!rawStr || !/^[^0-9]*\d+.*$/.test(rawStr)) {
-    return <>{value}</>;
-  }
-
-  return <span ref={spanRef}>{rawStr}</span>;
+  return <span ref={span}>{value}</span>;
 }
 
-const CIPHER_CHARS = "0123456789ABCDEF";
-
-/**
- * React Bits DecryptedText:
- * IP, MAC, Seri No ve SHA-256 değerlerini kısa bir siber-kripto karakter çözülme
- * animasyonuyla ekrana getirir (üzerine gelindiğinde tekrar tetiklenebilir).
- */
-export function DecryptedText({
-  text,
-  className = "",
-  replayOnHover = true,
-}: {
-  text: string;
-  className?: string;
-  replayOnHover?: boolean;
-}) {
-  const [display, setDisplay] = useState(text);
-  const timerRef = useRef<number | null>(null);
-
-  function runScramble() {
-    if (!text || text === "—") {
-      setDisplay(text);
-      return;
-    }
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    let step = 0;
-    const totalSteps = 8;
-
-    timerRef.current = window.setInterval(() => {
-      step += 1;
-      if (step >= totalSteps) {
-        setDisplay(text);
-        if (timerRef.current) window.clearInterval(timerRef.current);
-        return;
-      }
-      const progress = step / totalSteps;
-      const lockedCount = Math.floor(text.length * progress);
-      const next = text
-        .split("")
-        .map((ch, idx) => {
-          if (idx < lockedCount || ch === "." || ch === ":" || ch === "-" || ch === " ") {
-            return ch;
-          }
-          return CIPHER_CHARS[(idx + step * 3) % CIPHER_CHARS.length];
-        })
-        .join("");
-      setDisplay(next);
-    }, 28);
-  }
-
-  useEffect(() => {
-    runScramble();
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    };
-  }, [text]);
-
-  return (
-    <span
-      onMouseEnter={replayOnHover ? runScramble : undefined}
-      className={className}
-    >
-      {display}
-    </span>
-  );
-}
-
-/**
- * GSAP StaggerStage:
- * Sayfa veya dil değiştiğinde (`stageKey`) altındaki bölümleri yukarıdan aşağıya
- * kademeli (staggered) ve pürüzsüz bir geçişle sahneye alır.
- */
-export function StaggerStage({
-  stageKey,
-  children,
-}: {
-  stageKey: string;
-  children: ReactNode;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const targets = el.querySelectorAll(":scope > div > *");
-    if (targets.length === 0) return;
-
-    const tween = gsap.fromTo(
-      targets,
-      { opacity: 0, y: 10 },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.36,
-        stagger: 0.045,
-        ease: "power2.out",
-        clearProps: "transform,opacity",
-      },
-    );
-
-    return () => {
-      tween.kill();
-    };
-  }, [stageKey]);
-
-  return <div ref={containerRef}>{children}</div>;
+export function TechnicalValue({ text, className = "" }: { text: string; className?: string }) {
+  return <span className={`font-mono tabular-nums ${className}`}>{text}</span>;
 }
 
 /**

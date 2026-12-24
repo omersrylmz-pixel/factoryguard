@@ -17,6 +17,8 @@ function makeEdge(overrides: Partial<CommunicationEdge> = {}): CommunicationEdge
     target_type: "plc",
     protocol: "s7comm",
     protocol_confidence: "observed",
+    provenance: "sensor",
+    transport: "tcp",
     source_port: 51234,
     target_port: 102,
     connection_count: 42,
@@ -96,6 +98,14 @@ describe("Zero-Trust IEC 62443 Firewall Rule Generator", () => {
     const nft = buildFirewallRules(edges, "nftables");
     expect(nft).toContain("ip saddr 10.10.2.10 ip daddr 10.10.1.20 tcp dport 102 accept");
     expect(nft).not.toContain("172.16.88.9");
+  });
+
+  it("leaves approved flows with missing evidence or a historical source out of preview", () => {
+    const approved = { is_baseline_approved: true };
+    const edges = [makeEdge({ ...approved, target_port: null }), makeEdge({ ...approved, provenance: "historical" }),
+      makeEdge({ ...approved, transport: null }), makeEdge({ ...approved, protocol_confidence: "port_hint" })];
+    expect(buildFirewallRules(edges, "cisco")).toContain("# BLOCKED:");
+    expect(buildFirewallRules(edges, "cisco")).not.toContain("permit tcp");
   });
 });
 

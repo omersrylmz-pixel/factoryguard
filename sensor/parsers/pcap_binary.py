@@ -8,9 +8,10 @@ Neden:
 """
 from __future__ import annotations
 
+import hashlib
 import socket
 import struct
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from sensor.normalizer.normalize import Normalizer
@@ -384,7 +385,7 @@ def _iter_pcapng_packets(data: bytes):
             _iface_id, ts_high, ts_low, cap_len, _orig_len = struct.unpack(f"{endian}IIIII", body[:20])
             pkt = body[20 : 20 + cap_len]
             ts64 = (ts_high << 32) | ts_low
-            ts = ts64 / 1_000_000.0 if ts64 > 0 else datetime.now(UTC).timestamp()
+            ts = ts64 / 1_000_000.0
             yield ts, pkt
 
 
@@ -547,6 +548,7 @@ def parse_pcap_bytes(data: bytes, sensor_id: str) -> dict[str, Any]:
     return {
         "sensor_id": sensor_id,
         "schema_version": "0.2",
+        "capture_id": hashlib.sha256(data).hexdigest(),
         "logs_used": ["pcap_binary"],
         "packets_parsed": packet_count,
         "flows_parsed": len(flows),
@@ -600,11 +602,12 @@ def _pack_ethernet_ipv4_frame(
     return eth + ip_hdr + l4
 
 
-def build_multi_protocol_ot_pcap() -> bytes:
+def build_multi_protocol_ot_pcap(base_ts: int | None = None) -> bytes:
     """7 endüstriyel OT protokolünün (Modbus, S7comm, EtherNet/IP, OPC UA, BACnet, DNP3, PROFINET)
     tamamını gerçek L7 DPI bayt imzalarıyla içeren çoklu-üretici fabrika PCAP akışı üretir."""
     global_hdr = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
-    base_ts = int(datetime.now(UTC).timestamp()) - 60
+    if base_ts is None:
+        base_ts = int(datetime.now(timezone.utc).timestamp()) - 60
 
     scada_mac = "00:0c:29:36:05:a2"
     scada_ip = "10.10.5.128"

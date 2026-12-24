@@ -33,6 +33,8 @@ services:
       FG_DATABASE_URL: postgresql+psycopg://factoryguard:${FG_DB_PASSWORD:-dev-only-change-me}@postgres:5432/factoryguard
       FG_JWT_SECRET: ${FG_JWT_SECRET:-dev-only-insecure-secret-change-me-0123456789}
       FG_COOKIE_SECURE: ${FG_COOKIE_SECURE:-false}
+      FG_SENSOR_OFFLINE_THRESHOLD_SECONDS: ${FG_SENSOR_OFFLINE_THRESHOLD_SECONDS:-180}
+      FG_OBSERVATION_FRESHNESS_SECONDS: ${FG_OBSERVATION_FRESHNESS_SECONDS:-900}
     ports:
       - "127.0.0.1:${FG_BACKEND_PORT:-8000}:8000"
     healthcheck:

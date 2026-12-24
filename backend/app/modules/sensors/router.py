@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import sys
 import tempfile
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -32,14 +33,22 @@ from app.core.deps import (
     TenantContext,
     client_ip,
     get_tenant,
+    lock_sensor_credential,
+    require_sensor_credential,
     require_role,
 )
 from app.core.security import decode_access_token, hash_token, new_sensor_credential
-from app.models import DiscoveryRun, Membership, RiskFinding, Sensor, User
+from app.models import Asset, DiscoveryRun, Membership, RiskFinding, Sensor, User
 from app.modules.audit.service import record
 from app.modules.ingestion.schemas import CommunicationIn, ObservationIn
-from app.modules.ingestion.service import ingest_communications, ingest_observations
+from app.modules.ingestion.service import ingest_bundle
+from app.modules.ingestion.provenance import OPEN_FINDING_STATUSES, finding_source
+from app.modules.sensors import telemetry
+from app.modules.ingestion.source_policy import SourceProfile
+from app.modules.sensors.health import SensorHealthSummary, compatibility_connection, summarize_health
+from app.modules.sensors.telemetry import CaptureSource, QueueHealth, SensorTelemetry, record_contact, sensor_telemetry
 from app.modules.sites.router import get_site_or_404
+from app.modules.vulnerabilities.integrity import current_finding_evidence
 from app.schemas.common import Name
 from sensor.cli import run as run_zeek_dir
 from sensor.normalizer.normalize import Normalizer
@@ -51,33 +60,45 @@ router = APIRouter(prefix="/sensors", tags=["sensors"])
 AnalystTenant = Annotated[TenantContext, Depends(require_role("analyst"))]
 
 VersionStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
-SENSOR_OFFLINE_THRESHOLD_SECONDS = 180
 _bearer = HTTPBearer(auto_error=False)
-
-
-def compute_connectivity(sensor: Sensor, now: datetime | None = None) -> tuple[str, bool]:
-    """Sensörün gerçek zamanlı bağlantı durumunu hesaplar.
-
-    Son görülme zamanı yoksa veya eşik süreyi (180 sn) aşmışsa 'offline' döner.
-    """
-    if sensor.status == "revoked":
-        return "revoked", False
-    if sensor.last_seen_at is None:
-        return "offline", False
-    now = now or datetime.now(UTC)
-    last = sensor.last_seen_at if sensor.last_seen_at.tzinfo else sensor.last_seen_at.replace(tzinfo=UTC)
-    if (now - last).total_seconds() > SENSOR_OFFLINE_THRESHOLD_SECONDS:
-        return "offline", False
-    return "active", True
 
 
 class SensorEnrollRequest(BaseModel):
     site_id: uuid.UUID
     name: Name
     version: VersionStr = "0.1.0"
+    source_profile: SourceProfile = "archive"
 
 
-class SensorOut(BaseModel):
+class SensorProfileUpdate(BaseModel):
+    source_profile: SourceProfile
+
+
+class InstallationProgress(BaseModel):
+    pairing_status: str
+    paired_at: datetime | None
+    connection_status: str
+    delivery_status: str
+    last_authenticated_delivery_at: datetime | None
+    observation_status: str
+    requires_attention: bool
+
+
+def _installation(sensor: Sensor, health) -> InstallationProgress:
+    return InstallationProgress(
+        pairing_status="revoked" if sensor.status == "revoked" else sensor.pairing_state,
+        paired_at=sensor.paired_at,
+        connection_status=health.connection_status,
+        delivery_status="received" if sensor.last_authenticated_delivery_at is not None else "pending",
+        last_authenticated_delivery_at=sensor.last_authenticated_delivery_at,
+        observation_status="not_applicable" if sensor.source_profile == "archive" else (
+            "accepted" if sensor.last_operational_observation_at is not None else "pending"
+        ),
+        requires_attention=health.requires_attention,
+    )
+
+
+class SensorOut(SensorTelemetry):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -91,6 +112,8 @@ class SensorOut(BaseModel):
     credential_fingerprint: str
     last_seen_at: datetime | None
     created_at: datetime
+    created_by: uuid.UUID | None
+    installation: InstallationProgress
 
 
 class SensorEnrollResponse(SensorOut):
@@ -114,22 +137,24 @@ class SensorDetailOut(SensorOut):
     recent_runs: list[DiscoveryRunOut]
 
 
-class SensorHealthOut(BaseModel):
+class SensorHealthOut(SensorTelemetry):
     sensor_id: uuid.UUID
     status: str
     connectivity_status: str
     is_connected: bool
     version: str
     last_seen_at: datetime | None
-    offline_threshold_seconds: int = SENSOR_OFFLINE_THRESHOLD_SECONDS
+    installation: InstallationProgress
 
 
 class HeartbeatRequest(BaseModel):
     version: VersionStr | None = None
+    queue_health: QueueHealth | None = None
 
 
-def _to_sensor_out(sensor: Sensor) -> SensorOut:
-    conn_status, is_conn = compute_connectivity(sensor)
+def _to_sensor_out(sensor: Sensor, now: datetime | None = None) -> SensorOut:
+    measured = sensor_telemetry(sensor, now or telemetry.utc_now())
+    conn_status, is_conn = compatibility_connection(measured.health.connection_status)
     return SensorOut(
         id=sensor.id,
         organization_id=sensor.organization_id,
@@ -142,6 +167,9 @@ def _to_sensor_out(sensor: Sensor) -> SensorOut:
         credential_fingerprint=sensor.credential_fingerprint,
         last_seen_at=sensor.last_seen_at,
         created_at=sensor.created_at,
+        created_by=sensor.created_by,
+        installation=_installation(sensor, measured.health),
+        **measured.model_dump(),
     )
 
 
@@ -154,8 +182,24 @@ def _get_sensor_or_404(db, ctx: TenantContext, sensor_id: uuid.UUID) -> Sensor:
     return sensor
 
 
+def _require_analysis_enabled(sensor: Sensor) -> None:
+    if sensor.status == "revoked":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "İptal edilmiş sensör üzerinden analiz yapılamaz")
+
+
 @router.post("/enroll", response_model=SensorEnrollResponse, status_code=status.HTTP_201_CREATED)
 def enroll_sensor(body: SensorEnrollRequest, request: Request, db: DbSession, ctx: AdminTenant):
+    sensor, raw_token = _register(body, request, db, ctx, legacy=True)
+    return SensorEnrollResponse(**_to_sensor_out(sensor).model_dump(), sensor_token=raw_token)
+
+
+@router.post("/register", response_model=SensorOut, status_code=status.HTTP_201_CREATED)
+def register_sensor(body: SensorEnrollRequest, request: Request, db: DbSession, ctx: AdminTenant):
+    sensor, _ = _register(body, request, db, ctx, legacy=False)
+    return _to_sensor_out(sensor)
+
+
+def _register(body, request, db, ctx, *, legacy: bool):
     get_site_or_404(db, ctx, body.site_id)
     raw_token, fp = new_sensor_credential()
     sensor = Sensor(
@@ -163,8 +207,11 @@ def enroll_sensor(body: SensorEnrollRequest, request: Request, db: DbSession, ct
         site_id=body.site_id,
         name=body.name,
         version=body.version,
-        status="active",
+        source_profile=body.source_profile,
+        status="active" if legacy else "offline",
         credential_fingerprint=fp,
+        created_by=ctx.user.id,
+        pairing_state="legacy" if legacy else "registered",
     )
     db.add(sensor)
     try:
@@ -174,17 +221,34 @@ def enroll_sensor(body: SensorEnrollRequest, request: Request, db: DbSession, ct
         raise HTTPException(status.HTTP_409_CONFLICT, "Bu fabrikada aynı isimde bir sensör zaten var") from None
     record(
         db,
-        "sensor.enroll",
+        "sensor.enroll" if legacy else "sensor.registered",
         user_id=ctx.user.id,
         organization_id=ctx.organization_id,
         target_type="sensor",
         target_id=sensor.id,
-        metadata={"site_id": str(body.site_id), "name": body.name, "version": body.version},
+        metadata={"site_id": str(body.site_id), "name": body.name, "version": body.version, "source_profile": body.source_profile,
+                  "result": "success"},
         ip_address=client_ip(request),
     )
     db.commit()
-    base = _to_sensor_out(sensor)
-    return SensorEnrollResponse(**base.model_dump(), sensor_token=raw_token)
+    return sensor, raw_token
+
+
+@router.patch("/{sensor_id}/source-profile", response_model=SensorOut)
+def update_source_profile(sensor_id: uuid.UUID, body: SensorProfileUpdate, request: Request, db: DbSession, ctx: AdminTenant):
+    sensor = db.scalar(select(Sensor).where(Sensor.id == sensor_id, Sensor.organization_id == ctx.organization_id).with_for_update())
+    if sensor is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sensör bulunamadı")
+    if sensor.status == "revoked":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Disabled sensor")
+    previous = sensor.source_profile
+    if previous != body.source_profile:
+        sensor.source_profile = body.source_profile
+        record(db, "sensor.source_profile", user_id=ctx.user.id, organization_id=ctx.organization_id,
+               target_type="sensor", target_id=sensor.id, metadata={"previous": previous, "current": body.source_profile},
+               ip_address=client_ip(request))
+        db.commit()
+    return _to_sensor_out(sensor)
 
 
 @router.get("", response_model=list[SensorOut])
@@ -193,7 +257,17 @@ def list_sensors(db: DbSession, ctx: Tenant, site_id: uuid.UUID | None = None):
     if site_id:
         q = q.where(Sensor.site_id == site_id)
     sensors = db.scalars(q.order_by(Sensor.name)).all()
-    return [_to_sensor_out(s) for s in sensors]
+    now = telemetry.utc_now()
+    return [_to_sensor_out(s, now) for s in sensors]
+
+
+@router.get("/summary", response_model=SensorHealthSummary)
+def get_health_summary(db: DbSession, ctx: Tenant, site_id: uuid.UUID | None = None):
+    query = select(Sensor).where(Sensor.organization_id == ctx.organization_id)
+    if site_id is not None:
+        query = query.where(Sensor.site_id == site_id)
+    now = telemetry.utc_now()
+    return summarize_health(telemetry.sensor_health(sensor, now) for sensor in db.scalars(query))
 
 
 @router.get("/{sensor_id}", response_model=SensorDetailOut)
@@ -231,10 +305,8 @@ def sensor_health(
     if raw_sensor:
         fp = hash_token(raw_sensor)
         sensor = db.scalar(select(Sensor).where(Sensor.id == sensor_id, Sensor.credential_fingerprint == fp))
-        if sensor is None or sensor.status == "revoked":
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Geçersiz veya iptal edilmiş sensör kimliği")
-        sensor.last_seen_at = datetime.now(UTC)
-        sensor.status = "active"
+        sensor = lock_sensor_credential(db, require_sensor_credential(sensor, fp))
+        record_contact(db, sensor, telemetry.utc_now())
         db.commit()
     else:
         if cred is None or cred.scheme.lower() != "bearer":
@@ -248,7 +320,12 @@ def sensor_health(
         ctx = get_tenant(db, user, x_organization_id)
         sensor = _get_sensor_or_404(db, ctx, sensor_id)
 
-    conn_status, is_conn = compute_connectivity(sensor)
+    return _sensor_health_out(sensor)
+
+
+def _sensor_health_out(sensor: Sensor) -> SensorHealthOut:
+    measured = sensor_telemetry(sensor, telemetry.utc_now())
+    conn_status, is_conn = compatibility_connection(measured.health.connection_status)
     return SensorHealthOut(
         sensor_id=sensor.id,
         status=sensor.status,
@@ -256,6 +333,8 @@ def sensor_health(
         is_connected=is_conn,
         version=sensor.version,
         last_seen_at=sensor.last_seen_at,
+        installation=_installation(sensor, measured.health),
+        **measured.model_dump(),
     )
 
 
@@ -266,20 +345,12 @@ def sensor_heartbeat(
     body: HeartbeatRequest | None = None,
 ):
     """Sensörün kendi kimliğiyle (`X-Sensor-Token`) periyodik heartbeat göndermesi."""
-    sensor.last_seen_at = datetime.now(UTC)
-    sensor.status = "active"
+    sensor = lock_sensor_credential(db, sensor)
+    record_contact(db, sensor, telemetry.utc_now(), body.queue_health if body else None)
     if body and body.version:
         sensor.version = body.version
     db.commit()
-    conn_status, is_conn = compute_connectivity(sensor)
-    return SensorHealthOut(
-        sensor_id=sensor.id,
-        status=sensor.status,
-        connectivity_status=conn_status,
-        is_connected=is_conn,
-        version=sensor.version,
-        last_seen_at=sensor.last_seen_at,
-    )
+    return _sensor_health_out(sensor)
 
 
 class SensorUploadAnalyzeRequest(BaseModel):
@@ -296,6 +367,7 @@ class SensorUploadAnalyzeOut(BaseModel):
     communications_created: int
     communications_updated: int
     open_risks_total: int
+    observation_scope: CaptureSource = "historical"
 
 
 _PCAP_MAGICS = (
@@ -316,18 +388,16 @@ def analyze_sensor_upload(
     ctx: AnalystTenant,
 ):
     """Web arayüzünden tek tıkla PCAP (`.pcap`/`.pcapng`), Zeek `.log` veya hazır örnek analizi."""
+    received_at = telemetry.utc_now()
     sensor = _get_sensor_or_404(db, ctx, sensor_id)
-    if sensor.status == "revoked":
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "İptal edilmiş (revoked) sensör üzerinden analiz yapılamaz",
-        )
+    _require_analysis_enabled(sensor)
 
     repo_root = _REPO_ROOT_PATH
+    capture_id = None
     if body.sample:
         if body.sample == "multi-ot-pcap":
             label = "Multi-Protocol-7-OT-DPI-Capture.pcap (Modbus/S7/ENIP/OPCUA/BACnet/DNP3/Profinet)"
-            bundle = parse_pcap_bytes(build_multi_protocol_ot_pcap(), str(sensor.id))
+            bundle = parse_pcap_bytes(build_multi_protocol_ot_pcap(base_ts=1_790_000_000), str(sensor.id))
         elif body.sample == "real-modbus-pcap":
             sample_dir = repo_root / "sample-data" / "zeek" / "real-modbus-testdata-part1"
             label = "MODBUS-TestDataPart1.pcap (Zeek 9.0.1)"
@@ -354,6 +424,7 @@ def analyze_sensor_upload(
         if len(raw_bytes) > 20 * 1024 * 1024:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Dosya boyutu en fazla 20 MB olabilir")
 
+        capture_id = hashlib.sha256(raw_bytes).hexdigest()
         lower_name = label.lower()
         is_pcap = raw_bytes[:4] in _PCAP_MAGICS or lower_name.endswith((".pcap", ".pcapng", ".cap"))
         if is_pcap:
@@ -405,21 +476,11 @@ def analyze_sensor_upload(
 
     obs_models = [ObservationIn.model_validate(o) for o in raw_obs]
     comm_models = [CommunicationIn.model_validate(c) for c in raw_comms]
+    source: CaptureSource = "demo" if body.sample in ("multi-ot-pcap", "synthetic-zeek", "lab-basic") else "historical"
 
-    obs_stats = (
-        ingest_observations(db, sensor, obs_models)
-        if obs_models
-        else None
-    )
-    comm_stats = (
-        ingest_communications(db, sensor, comm_models)
-        if comm_models
-        else None
-    )
-
-    sensor.last_seen_at = datetime.now(UTC)
-    if sensor.status == "offline":
-        sensor.status = "active"
+    imported = ingest_bundle(db, sensor, obs_models, comm_models, source=source,
+                             capture_id=capture_id or bundle.get("capture_id"), received_at=received_at)
+    obs_stats, comm_stats = imported.observations, imported.communications
 
     record(
         db,
@@ -441,9 +502,13 @@ def analyze_sensor_upload(
         db.scalar(
             select(func.count())
             .select_from(RiskFinding)
+            .join(Asset, Asset.id == RiskFinding.asset_id)
             .where(
                 RiskFinding.organization_id == ctx.organization_id,
-                RiskFinding.status.in_(("open", "investigating")),
+                Asset.site_id == sensor.site_id,
+                RiskFinding.status.in_(OPEN_FINDING_STATUSES),
+                finding_source() == source,
+                current_finding_evidence(),
             )
         )
         or 0
@@ -457,6 +522,7 @@ def analyze_sensor_upload(
         communications_created=comm_stats.communications_created if comm_stats else 0,
         communications_updated=comm_stats.communications_updated if comm_stats else 0,
         open_risks_total=open_risks,
+        observation_scope=source,
     )
 
 
@@ -472,12 +538,9 @@ async def analyze_sensor_stream(
     filename: str = "stream-capture.pcap",
 ):
     """Base64 yükü olmadan doğrudan ham ikili (application/octet-stream) PCAP/PCAPNG/Zeek log akış analizi."""
+    received_at = telemetry.utc_now()
     sensor = _get_sensor_or_404(db, ctx, sensor_id)
-    if sensor.status == "revoked":
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "İptal edilmiş (revoked) sensör üzerinden analiz yapılamaz",
-        )
+    _require_analysis_enabled(sensor)
 
     chunks: list[bytes] = []
     total = 0
@@ -533,12 +596,9 @@ async def analyze_sensor_stream(
 
     obs_models = [ObservationIn.model_validate(o) for o in raw_obs]
     comm_models = [CommunicationIn.model_validate(c) for c in raw_comms]
-    obs_stats = ingest_observations(db, sensor, obs_models) if obs_models else None
-    comm_stats = ingest_communications(db, sensor, comm_models) if comm_models else None
-
-    sensor.last_seen_at = datetime.now(UTC)
-    if sensor.status == "offline":
-        sensor.status = "active"
+    imported = ingest_bundle(db, sensor, obs_models, comm_models, source="historical",
+                             capture_id=hashlib.sha256(raw_bytes).hexdigest(), received_at=received_at)
+    obs_stats, comm_stats = imported.observations, imported.communications
 
     record(
         db,
@@ -556,9 +616,13 @@ async def analyze_sensor_stream(
         db.scalar(
             select(func.count())
             .select_from(RiskFinding)
+            .join(Asset, Asset.id == RiskFinding.asset_id)
             .where(
                 RiskFinding.organization_id == ctx.organization_id,
-                RiskFinding.status.in_(("open", "investigating")),
+                Asset.site_id == sensor.site_id,
+                RiskFinding.status.in_(OPEN_FINDING_STATUSES),
+                finding_source() == "historical",
+                current_finding_evidence(),
             )
         )
         or 0
@@ -586,7 +650,9 @@ async def analyze_sensor_async_job(
     from fastapi import BackgroundTasks
     from app.modules.sensors.jobs import execute_capture_analysis_job, job_registry
 
+    received_at = telemetry.utc_now()
     sensor = _get_sensor_or_404(db, ctx, sensor_id)
+    _require_analysis_enabled(sensor)
     max_stream_bytes = 50 * 1024 * 1024
     chunks: list[bytes] = []
     total = 0
@@ -604,6 +670,8 @@ async def analyze_sensor_async_job(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Gönderilen ikili akış boş")
 
     label = (request.headers.get("X-Filename") or filename or "async-capture.pcap").strip()
+    db.refresh(sensor)
+    _require_analysis_enabled(sensor)
     job = job_registry.create(
         organization_id=ctx.organization_id,
         sensor_id=sensor.id,
@@ -620,6 +688,7 @@ async def analyze_sensor_async_job(
         filename=label,
         raw_bytes=raw_bytes,
         ip_address=client_ip(request),
+        received_at=received_at,
     )
     from fastapi.responses import JSONResponse
 

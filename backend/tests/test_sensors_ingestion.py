@@ -58,6 +58,7 @@ def test_sensor_heartbeat_and_offline_detection(client, enrolled_sensor, db):
     # 3. Son görülme 10 dakika önceye çekilirse -> bağlantı kesilmiş (offline) görünmeli (Test standardı #4)
     s_db = db.get(Sensor, s["id"])
     s_db.last_seen_at = datetime.now(UTC) - timedelta(minutes=10)
+    s_db.last_contact_at = s_db.last_seen_at
     db.commit()
 
     uh2 = client.get(f"/api/v1/sensors/{s['id']}/health", headers=h)

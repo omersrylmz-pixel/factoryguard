@@ -1,13 +1,10 @@
 import {
-  Children,
+  cloneElement,
   isValidElement,
-  useEffect,
-  useRef,
+  useId,
   useState,
   type ButtonHTMLAttributes,
-  type ChangeEvent,
   type InputHTMLAttributes,
-  type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
 } from "react";
@@ -15,13 +12,14 @@ import { Link } from "react-router";
 import { bi, tx } from "../i18n";
 import { ApiError } from "../services/api";
 import type { AssetType, Criticality, RiskStatus, Role } from "../types/api";
-import { CountUp, SpotlightCard } from "./reactBits";
+import { CloseButton, MetricItem, Modal } from "./foundation";
+import { MetricValue } from "./reactBits";
 
 /* ============================================================================
  * FactoryGuard — Endüstriyel OT Siber Güvenlik & Komuta Tasarım Sistemi
  * ============================================================================ */
 
-export function Card({
+export function Panel({
   title,
   subtitle,
   actions,
@@ -38,26 +36,27 @@ export function Card({
 }) {
   return (
     <section
-      className={`rounded-md border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/[0.08] dark:bg-[#111113] dark:shadow-none ${className}`}
+      className={`min-w-0 rounded-(--fg-radius-panel) border border-fg-border bg-fg-surface shadow-(--fg-shadow-panel) ${className}`}
     >
-      {(title || actions) && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.08]">
-          <div>
+      {(title || subtitle || actions) && (
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-fg-border px-(--fg-space-5) py-(--fg-space-3)">
+          <div className="min-w-0">
             {title && (
-              <h2 className="font-display flex items-center gap-2 text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                <span className="inline-block h-3.5 w-1 rounded-full bg-blue-500" />
-                <span>{title}</span>
+              <h2 className="text-(length:--fg-text-section) font-semibold tracking-tight text-fg-text">
+                {title}
               </h2>
             )}
-            {subtitle && <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-(length:--fg-text-small) text-fg-secondary">{subtitle}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={noPadding ? "" : "p-5"}>{children}</div>
+      <div className={noPadding ? "min-w-0" : "min-w-0 p-(--fg-space-5)"}>{children}</div>
     </section>
   );
 }
+
+export const Card = Panel;
 
 export function PageHeader({
   title,
@@ -71,25 +70,20 @@ export function PageHeader({
   breadcrumb?: string;
 }) {
   return (
-    <div className="relative mb-5 overflow-hidden rounded-md border border-zinc-200 bg-white px-5 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/[0.08] dark:bg-[#111113]">
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-blue-600" />
+    <div className="mb-5 py-1">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           {breadcrumb && (
-            <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+            <div className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-fg-muted">
               <span>{tx("Genel Bakış", "Overview")}</span>
               <span>/</span>
-              <span className="text-zinc-900 dark:text-zinc-200">{breadcrumb}</span>
-              <span className="ml-2 inline-flex items-center gap-1 rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {tx("SPAN · AKTİF", "SPAN · LIVE")}
-              </span>
+              <span className="text-fg-secondary">{breadcrumb}</span>
             </div>
           )}
-          <h1 className="font-display text-lg font-bold tracking-tight text-zinc-900 sm:text-xl dark:text-zinc-100">
+          <h1 className="text-(length:--fg-text-page) leading-tight font-semibold tracking-tight text-fg-text">
             {title}
           </h1>
-          {subtitle && <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-(length:--fg-text-small) text-fg-secondary">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
@@ -110,87 +104,24 @@ export type Tone =
   | "warning"
   | "danger";
 
-const TONE_BADGE_CLASSES: Record<Tone, string> = {
-  teal: "bg-sky-500/10 text-sky-700 border border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30",
-  navy: "bg-[#1E293B] text-white border border-[#334155]",
-  amber:
-    "bg-amber-500/10 text-amber-800 border border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
-  warning:
-    "bg-amber-500/10 text-amber-800 border border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
-  red: "bg-rose-500/10 text-rose-700 border border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
-  danger:
-    "bg-rose-500/10 text-rose-700 border border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
-  emerald:
-    "bg-emerald-500/10 text-emerald-800 border border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
-  success:
-    "bg-emerald-500/10 text-emerald-800 border border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
-  slate:
-    "bg-slate-500/10 text-slate-700 border border-slate-500/25 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30",
-  default:
-    "bg-slate-500/10 text-slate-700 border border-slate-500/25 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30",
-  mono:
-    "bg-slate-500/10 text-[#1C2434] border border-slate-500/25 font-mono dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700",
-};
-
-const TONE_DOT_CLASSES: Record<Tone, string> = {
-  teal: "bg-sky-500",
-  navy: "bg-indigo-400",
-  amber: "bg-amber-500",
-  warning: "bg-amber-500",
-  red: "bg-rose-500",
-  danger: "bg-rose-500",
-  emerald: "bg-emerald-500",
-  success: "bg-emerald-500",
-  slate: "bg-slate-400",
-  default: "bg-slate-400",
-  mono: "bg-sky-500",
-};
-
-const STAT_TOP_BAR_GRADIENT: Record<Tone, string> = {
-  teal: "from-[#2563EB] via-[#0284C7] to-[#06B6D4]",
-  navy: "from-[#4F46E5] via-[#3B82F6] to-[#38BDF8]",
-  amber: "from-[#D97706] via-[#F59E0B] to-[#FBBF24]",
-  warning: "from-[#D97706] via-[#F59E0B] to-[#FBBF24]",
-  red: "from-[#E11D48] via-[#F43F5E] to-[#FB7185]",
-  danger: "from-[#E11D48] via-[#F43F5E] to-[#FB7185]",
-  emerald: "from-[#059669] via-[#10B981] to-[#34D399]",
-  success: "from-[#059669] via-[#10B981] to-[#34D399]",
-  slate: "from-[#475569] via-[#64748B] to-[#94A3B8]",
-  default: "from-[#475569] via-[#64748B] to-[#94A3B8]",
-  mono: "from-[#2563EB] to-[#06B6D4]",
-};
-
-const STAT_ICON_BOX: Record<Tone, string> = {
-  teal: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  navy: "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
-  amber: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  warning: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  red: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  danger: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  emerald: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  slate: "border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-400",
-  default: "border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-400",
-  mono: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400",
-};
-
-const STAT_SIGNAL_BAR: Record<Tone, string> = {
-  teal: "bg-sky-500/80 dark:bg-sky-400/80",
-  navy: "bg-indigo-500/80 dark:bg-indigo-400/80",
-  amber: "bg-amber-500/80 dark:bg-amber-400/80",
-  warning: "bg-amber-500/80 dark:bg-amber-400/80",
-  red: "bg-rose-500/85 dark:bg-rose-400/85",
-  danger: "bg-rose-500/85 dark:bg-rose-400/85",
-  emerald: "bg-emerald-500/80 dark:bg-emerald-400/80",
-  success: "bg-emerald-500/80 dark:bg-emerald-400/80",
-  slate: "bg-slate-500/70 dark:bg-slate-400/70",
-  default: "bg-slate-500/70 dark:bg-slate-400/70",
-  mono: "bg-sky-500/80 dark:bg-sky-400/80",
+const toneColor: Record<Tone, string> = {
+  teal: "text-fg-accent",
+  navy: "text-fg-info",
+  amber: "text-fg-warning",
+  warning: "text-fg-warning",
+  red: "text-fg-critical",
+  danger: "text-fg-danger",
+  emerald: "text-fg-success",
+  success: "text-fg-success",
+  slate: "text-fg-secondary",
+  default: "text-fg-secondary",
+  mono: "font-mono text-fg-secondary",
 };
 
 export function StatCard({
   label,
   value,
+  animateValue = true,
   subtext,
   hint,
   icon,
@@ -201,6 +132,7 @@ export function StatCard({
 }: {
   label: string;
   value: ReactNode;
+  animateValue?: boolean;
   subtext?: ReactNode;
   hint?: ReactNode;
   icon?: ReactNode;
@@ -219,128 +151,42 @@ export function StatCard({
     badgeTone ??
     tone ??
     "teal";
-  const effectiveCardTone: Tone = tone ?? effectiveBadgeTone;
   const resolvedSubtext = subtext ?? hint;
 
   const animatedValue =
-    typeof value === "number" ||
-    (typeof value === "string" && /^\d+(\.\d+)?(\/100|%|\s*ms)?$/.test(value.trim())) ? (
-      <CountUp value={value} />
+    animateValue && (typeof value === "number" ||
+    (typeof value === "string" && /^\d+(\.\d+)?(\/100|%|\s*ms)?$/.test(value.trim()))) ? (
+      <MetricValue value={value} />
     ) : (
       value
     );
 
-  const signalBars = [34, 58, 44, 78, 62, 95, 72];
-
-  const spotlightTone: "teal" | "navy" | "amber" | "red" | "emerald" | "slate" =
-    effectiveCardTone === "warning"
-      ? "amber"
-      : effectiveCardTone === "danger"
-        ? "red"
-        : effectiveCardTone === "success"
-          ? "emerald"
-          : effectiveCardTone === "default" || effectiveCardTone === "mono"
-            ? "teal"
-            : effectiveCardTone;
-
   const inner = (
-    <SpotlightCard
-      tone={spotlightTone}
-      className="group relative flex h-full flex-col justify-between rounded-md border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all duration-150 hover:border-zinc-300 dark:border-white/[0.08] dark:bg-[#111113] dark:hover:border-white/[0.16]"
-    >
-      <div
-        className={`mb-3.5 h-1 w-full rounded-full bg-gradient-to-r ${STAT_TOP_BAR_GRADIENT[effectiveCardTone]}`}
-      />
-      <div className="flex items-start justify-between gap-3">
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] border ${STAT_ICON_BOX[effectiveCardTone]}`}
-        >
-          {icon ?? (
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-            </svg>
-          )}
-        </div>
-        {resolvedBadgeText && (
-          <span
-            className={`inline-flex items-center rounded-[5px] px-2.5 py-0.5 font-mono text-[11px] font-semibold ${TONE_BADGE_CLASSES[effectiveBadgeTone]}`}
-          >
-            {resolvedBadgeText}
-          </span>
-        )}
+    <div data-fg-metric className="flex h-full min-w-0 flex-col gap-2 rounded-(--fg-radius-panel) border border-fg-border bg-fg-surface p-(--fg-space-4)">
+      <div className="flex min-w-0 items-start gap-3">
+        {icon && <span aria-hidden="true" className="mt-1 shrink-0 text-fg-secondary">{icon}</span>}
+        <MetricItem value={animatedValue} label={label} />
+        {to && <span aria-hidden="true" className="ml-auto shrink-0 text-fg-muted">→</span>}
       </div>
-
-      <div className="mt-4 flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <div className="font-display font-mono text-2xl font-bold tracking-tight text-[#1C2434]">
-            {animatedValue}
-          </div>
-          <div
-            className="mt-1 truncate text-xs font-semibold text-[#1C2434]"
-            title={typeof label === "string" ? label : undefined}
-          >
-            {label}
-          </div>
-        </div>
-
-        <div
-          aria-hidden="true"
-          className="flex h-8 shrink-0 items-end gap-[3px] pb-0.5 opacity-80 transition-opacity group-hover:opacity-100"
-        >
-          {signalBars.map((h, i) => (
-            <span
-              key={i}
-              style={{ height: `${h}%` }}
-              className={`w-[3px] rounded-t-[1.5px] ${
-                i >= 4
-                  ? STAT_SIGNAL_BAR[effectiveCardTone]
-                  : "bg-slate-300 dark:bg-slate-700"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-center justify-between border-t border-[#E2E8F0] pt-2.5 text-[11px] text-[#64748B] dark:border-[#1E293B]">
-        <span className="inline-flex items-center gap-1.5 truncate">
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT_CLASSES[effectiveCardTone]}`} />
-          <span className="truncate">{resolvedSubtext ?? "\u00A0"}</span>
-        </span>
-        {to && (
-          <span className="ml-2 shrink-0 font-mono text-[10px] font-bold text-[#2563EB] opacity-0 transition-opacity group-hover:opacity-100 dark:text-[#38BDF8]">
-            →
-          </span>
-        )}
-      </div>
-    </SpotlightCard>
+      {resolvedBadgeText && <div><Badge tone={effectiveBadgeTone}>{resolvedBadgeText}</Badge></div>}
+      {resolvedSubtext && <p className="text-[12px] text-fg-secondary">{resolvedSubtext}</p>}
+    </div>
   );
+
   return to ? (
-    <Link to={to} className="block h-full">
+    <Link to={to} className="group block h-full min-w-0 rounded-(--fg-radius-panel) focus-visible:-outline-offset-2 [&:hover>[data-fg-metric]]:bg-fg-hover">
       {inner}
     </Link>
-  ) : (
-    inner
-  );
+  ) : inner;
 }
 
-/* ============================================================================
- * Keskin Endüstriyel Butonlar (Mavi vurgu yalnızca primary aksiyonda;
- * diğer butonlar nötr karbon/gri #18181B veya ghost)
- * ============================================================================ */
-
 const BTN_VARIANTS = {
-  primary:
-    "border border-blue-500/80 bg-[#2563EB] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] hover:bg-[#1D4ED8] active:translate-y-[0.5px]",
-  secondary:
-    "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 active:translate-y-[0.5px] dark:border-white/[0.08] dark:bg-[#18181B] dark:text-zinc-200 dark:hover:border-white/[0.16] dark:hover:bg-[#222226]",
-  outline:
-    "border border-zinc-300 bg-zinc-100/80 text-zinc-800 hover:bg-zinc-200/70 active:translate-y-[0.5px] dark:border-white/[0.1] dark:bg-[#18181B] dark:text-zinc-200 dark:hover:border-white/[0.18] dark:hover:bg-[#222226]",
-  dark:
-    "border border-zinc-700 bg-zinc-900 text-white hover:bg-zinc-800 active:translate-y-[0.5px] dark:border-white/[0.1] dark:bg-[#18181B] dark:hover:bg-[#222226]",
-  danger:
-    "border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 active:translate-y-[0.5px] dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20",
-  ghost:
-    "border border-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-[#18181B] dark:hover:text-zinc-100",
+  primary: "border border-transparent bg-fg-accent text-fg-on-accent hover:bg-fg-accent-hover",
+  secondary: "border border-fg-border bg-fg-surface text-fg-text hover:bg-fg-hover",
+  outline: "border border-fg-border bg-transparent text-fg-text hover:bg-fg-hover",
+  dark: "border border-fg-border bg-fg-elevated text-fg-text hover:bg-fg-hover",
+  danger: "border border-fg-danger/30 bg-fg-danger/10 text-fg-danger hover:bg-fg-danger/20",
+  ghost: "border border-transparent text-fg-secondary hover:bg-fg-hover hover:text-fg-text",
 };
 
 export function Button({
@@ -355,13 +201,13 @@ export function Button({
 }) {
   const sz =
     size === "sm"
-      ? "px-2.5 py-1 text-xs"
+      ? "min-h-7 px-2.5 py-1 text-xs"
       : size === "lg"
-        ? "px-4 py-2 text-sm"
-        : "px-3 py-1.5 text-xs";
+        ? "min-h-10 px-4 py-2 text-sm"
+        : "min-h-9 px-3 py-1.5 text-[13px]";
   return (
     <button
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium tracking-[-0.01em] transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${BTN_VARIANTS[variant]} ${sz} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-(--fg-radius) font-semibold transition-colors duration-(--fg-motion) disabled:cursor-not-allowed disabled:opacity-50 ${BTN_VARIANTS[variant]} ${sz} ${className}`}
       {...rest}
     >
       {children}
@@ -376,184 +222,40 @@ export function Input({
 }: InputHTMLAttributes<HTMLInputElement> & { label?: string }) {
   const el = (
     <input
-      className={`h-9 w-full rounded-[6px] border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#1C2434] placeholder:text-[#64748B] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none dark:border-[#2A364F] dark:bg-[#161F30] dark:text-[#F8FAFC] dark:focus:border-[#38BDF8] ${className}`}
+      className={`h-9 w-full min-w-0 rounded-(--fg-radius) border border-fg-border bg-fg-elevated px-3 py-1.5 text-[13px] text-fg-text placeholder:text-fg-muted focus:border-fg-accent disabled:opacity-50 ${className}`}
       {...rest}
     />
   );
   if (!label) return el;
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-semibold text-[#1C2434]">{label}</span>
+      <span className="mb-1 block text-[13px] font-medium text-fg-secondary">{label}</span>
       {el}
     </label>
   );
 }
 
-/* ============================================================================
- * Özel Temalı Popover Açılır Menü (Custom Themed Select Dropdown)
- * Siyah-beyaz ham işletim sistemi penceresi yerine koyu/açık komuta temalı menü açar.
- * ============================================================================ */
-
-interface ParsedOption {
-  value: string;
-  label: ReactNode;
-  disabled?: boolean;
-}
-
-function extractOptions(children: ReactNode): ParsedOption[] {
-  const list: ParsedOption[] = [];
-  Children.forEach(children, (child) => {
-    if (!isValidElement(child)) return;
-    const el = child as ReactElement<{
-      value?: string | number;
-      disabled?: boolean;
-      children?: ReactNode;
-    }>;
-    if (el.type === "option") {
-      list.push({
-        value: String(el.props.value ?? ""),
-        label: el.props.children,
-        disabled: Boolean(el.props.disabled),
-      });
-    }
-  });
-  return list;
-}
-
 export function Select({
-  label,
-  className = "",
-  children,
-  value,
-  defaultValue,
-  onChange,
-  disabled,
-  "aria-label": ariaLabel,
+  label, className = "", children, "aria-label": ariaLabel, ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) {
-  const options = extractOptions(children);
-  const [open, setOpen] = useState(false);
-  const [internalVal, setInternalVal] = useState(
-    String(value ?? defaultValue ?? options[0]?.value ?? ""),
+  const select = (
+    <select {...props} aria-label={ariaLabel ?? label}
+      className={`h-9 w-full min-w-0 cursor-pointer rounded-(--fg-radius) border border-fg-border bg-fg-elevated px-2.5 text-[13px] text-fg-text focus:border-fg-accent disabled:cursor-not-allowed disabled:opacity-50 ${className}`}>
+      {children}
+    </select>
   );
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  const currentVal = value !== undefined ? String(value) : internalVal;
-  const activeOption = options.find((o) => o.value === currentVal) ?? options[0];
-
-  useEffect(() => {
-    if (!open) return;
-    function onDocPointerDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onDocKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onDocPointerDown);
-    document.addEventListener("keydown", onDocKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onDocPointerDown);
-      document.removeEventListener("keydown", onDocKeyDown);
-    };
-  }, [open]);
-
-  function handleSelect(nextValue: string) {
-    setInternalVal(nextValue);
-    setOpen(false);
-    if (onChange) {
-      const syntheticEvent = {
-        target: { value: nextValue },
-        currentTarget: { value: nextValue },
-      } as unknown as ChangeEvent<HTMLSelectElement>;
-      onChange(syntheticEvent);
-    }
-  }
-
-  const dropdownEl = (
-    <div ref={rootRef} className={`relative w-full ${className}`}>
-      <button
-        type="button"
-        disabled={disabled}
-        aria-label={ariaLabel ?? label}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] border px-3 py-1.5 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-          open
-            ? "border-[#2563EB] bg-white text-[#0F172A] ring-2 ring-[#2563EB]/20 dark:border-[#38BDF8] dark:bg-[#161F30] dark:text-[#F8FAFC]"
-            : "border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#94A3B8] dark:border-[#2A364F] dark:bg-[#161F30] dark:text-[#E2E8F0] dark:hover:border-[#3B82F6]/60"
-        }`}
-      >
-        <span className="truncate">{activeOption?.label ?? currentVal}</span>
-        <svg
-          className={`h-3.5 w-3.5 shrink-0 text-[#64748B] transition-transform duration-150 dark:text-[#94A3B8] ${
-            open ? "rotate-180 text-[#2563EB] dark:text-[#38BDF8]" : ""
-          }`}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-        >
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </button>
-
-      {open && (
-        <div
-          role="listbox"
-          className="absolute right-0 left-0 z-50 mt-1.5 max-h-64 min-w-[200px] overflow-y-auto rounded-[8px] border border-[#CBD5E1] bg-white p-1 shadow-[0_12px_32px_rgba(15,23,42,0.16)] dark:border-[#2A364F] dark:bg-[#0F172A] dark:shadow-[0_16px_40px_rgba(0,0,0,0.75)]"
-        >
-          {options.map((opt) => {
-            const isSelected = opt.value === currentVal;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                disabled={opt.disabled}
-                onClick={() => handleSelect(opt.value)}
-                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                  isSelected
-                    ? "bg-[#2563EB]/12 font-semibold text-[#1D4ED8] dark:bg-[#2563EB]/25 dark:text-[#38BDF8]"
-                    : "text-[#1E293B] hover:bg-[#F1F5F9] dark:text-[#E2E8F0] dark:hover:bg-[#1E293B]"
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-                {isSelected && (
-                  <svg
-                    className="h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-[#38BDF8]"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-
-  if (!label) return dropdownEl;
-  return (
-    <div className="block">
-      <span className="mb-1 block text-xs font-semibold text-[#1C2434]">{label}</span>
-      {dropdownEl}
-    </div>
-  );
+  return label ? <label className="block"><span className="mb-1 block text-[13px] font-medium text-fg-secondary">{label}</span>{select}</label> : select;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
+  const labelId = useId();
+  const control = isValidElement<{ "aria-labelledby"?: string }>(children)
+    ? cloneElement(children, { "aria-labelledby": children.props["aria-labelledby"] ?? labelId })
+    : children;
   return (
     <div className="block">
-      <span className="mb-1 block text-xs font-semibold text-[#1C2434]">{label}</span>
-      {children}
+      <span id={labelId} className="mb-1 block text-[13px] font-medium text-fg-secondary">{label}</span>
+      {control}
     </div>
   );
 }
@@ -574,9 +276,9 @@ export function Badge({
   const effectiveTone: Tone = tone ?? variant ?? "slate";
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[5px] px-2 py-0.5 text-[11px] font-semibold ${TONE_BADGE_CLASSES[effectiveTone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-(--fg-radius-sm) border border-current/20 bg-fg-elevated px-2 py-0.5 text-xs font-medium ${toneColor[effectiveTone]} ${className}`}
     >
-      {dot && <span className={`h-1.5 w-1.5 rounded-full ${TONE_DOT_CLASSES[effectiveTone]}`} />}
+      {dot && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />}
       {children}
     </span>
   );
@@ -591,6 +293,7 @@ export function ProtocolBadge({
 }) {
   const clean = protocol.replace(/\?+$/, "").toUpperCase();
   const isHint = confidence === "port_hint" || protocol.endsWith("?");
+  const isObserved = !isHint && confidence === "observed";
   return (
     <span
       title={
@@ -599,15 +302,14 @@ export function ProtocolBadge({
               `${clean} — Port numarasına dayalı olası protokol tahmini`,
               `${clean} — Port-based protocol inference`,
             )
-          : tx(
-              `${clean} — Pasif paket analiziyle doğrulandı`,
-              `${clean} — Verified via passive deep packet inspection`,
-            )
+          : isObserved ? tx(`${clean} — Protokol gözlemlendi`, `${clean} — Protocol observed`)
+            : tx(`${clean} — Protokol kanıtı yok`, `${clean} — Protocol evidence unavailable`)
       }
       className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ${
         isHint
           ? "border border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-400"
-          : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+          : isObserved ? "border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+            : "border border-slate-500/20 bg-slate-500/10 text-slate-600 dark:text-slate-300"
       }`}
     >
       <span>{clean}</span>
@@ -721,28 +423,32 @@ export function formatAuditTarget(targetType: string | null): string {
   return AUDIT_TARGET_LABEL[targetType] ?? targetType;
 }
 
-export function ErrorBox({ error }: { error: unknown }) {
+export function ErrorState({ error }: { error: unknown }) {
   if (!error) return null;
   const msg =
-    error instanceof ApiError
+    error instanceof ApiError && error.status > 0
       ? `${error.message} (HTTP ${error.status})`
       : error instanceof Error
         ? error.message
         : String(error);
   return (
-    <div className="rounded-[6px] border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+    <div role="alert" className="rounded-(--fg-radius) border border-fg-danger/30 bg-fg-danger/10 px-3.5 py-2.5 text-[13px] text-fg-danger">
       {msg}
     </div>
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
+export const ErrorBox = ErrorState;
+
+export function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-[6px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-8 text-center text-xs text-[#64748B] dark:border-[#1E293B] dark:bg-[#161F30]">
+    <div className="rounded-(--fg-radius) border border-dashed border-fg-border bg-fg-elevated p-(--fg-space-5) text-center text-[13px] text-fg-secondary">
       {children}
     </div>
   );
 }
+
+export const Empty = EmptyState;
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -779,58 +485,24 @@ export function SlideOverDrawer({
   children: ReactNode;
   widthClass?: string;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
+  const dialogLabel = typeof title === "string" ? title : tx("Ayrıntılar", "Details");
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-[2px] transition-opacity"
-      onClick={onClose}
-    >
-      <aside
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-        className={`relative flex h-full w-full ${widthClass} flex-col border-l border-[#CBD5E1] bg-white shadow-[0_0_50px_rgba(0,0,0,0.45)] dark:border-[#1E293B] dark:bg-[#0B0F19]`}
-      >
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-[#2563EB] via-[#0284C7] to-[#10B981]" />
-        <header className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 py-4 dark:border-[#1E293B] dark:bg-[#111827]">
+    <Modal open={open} onClose={onClose} label={dialogLabel} position="right" className={widthClass}>
+      <div className="flex h-full flex-col">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-fg-border bg-fg-elevated px-5 py-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display truncate text-base font-bold text-[#1C2434]">
-                {title}
-              </h2>
+              <h2 className="break-words text-(length:--fg-text-section) font-semibold">{title}</h2>
               {badge}
             </div>
-            {subtitle && <p className="mt-0.5 text-xs text-[#64748B]">{subtitle}</p>}
+            {subtitle && <p className="mt-0.5 text-[13px] text-fg-secondary">{subtitle}</p>}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={tx("Çekmeceyi kapat", "Close drawer")}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border border-[#CBD5E1] bg-white text-xs font-bold text-[#64748B] transition hover:border-rose-500/50 hover:text-rose-500 dark:border-[#2A364F] dark:bg-[#161F30] dark:text-[#94A3B8]"
-          >
-            ✕
-          </button>
+          <CloseButton label={tx("Çekmeceyi kapat", "Close drawer")} onClick={onClose} />
         </header>
-
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">{children}</div>
-
-        {footer && (
-          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-6 py-3.5 dark:border-[#1E293B] dark:bg-[#111827]">
-            {footer}
-          </footer>
-        )}
-      </aside>
-    </div>
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-(--fg-space-5)">{children}</div>
+        {footer && <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-fg-border px-5 py-3">{footer}</footer>}
+      </div>
+    </Modal>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { useAuth } from "../hooks/useAuth";
 import { useLang } from "../i18n";
@@ -11,7 +11,9 @@ import type {
   Sensor,
   SensorUploadAnalyzeResult,
 } from "../types/api";
-import { ASSET_TYPE_LABEL, Badge } from "./ui";
+import { Badge, ErrorBox } from "./ui";
+import { deviceTypeLabel } from "./assetTaxonomy";
+import { CloseButton, Modal, SearchInput, Toast } from "./foundation";
 
 interface CmdItem {
   id: string;
@@ -45,7 +47,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const assetsQuery = useQuery({
     queryKey: ["assets", activeOrg?.id, "cmdk"],
@@ -55,7 +57,7 @@ export function CommandPalette({
 
   const risksQuery = useQuery({
     queryKey: ["risks", activeOrg?.id, "open"],
-    queryFn: () => api<Page<RiskFinding>>("/risks?status=open&limit=200"),
+    queryFn: () => api<Page<RiskFinding>>("/risks?status=active&limit=200&scope=sensor"),
     enabled: !!activeOrg && open,
   });
 
@@ -70,7 +72,6 @@ export function CommandPalette({
       setQuery("");
       setActiveIndex(0);
       setStatusMsg(null);
-      setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
 
@@ -84,8 +85,8 @@ export function CommandPalette({
         id: "cmd-pcap-dpi",
         group: t("Hızlı OT Komutları", "Quick OT Commands"),
         title: t(
-          "⚡ 7 Protokollü Karma OT PCAP Analiz Et (L7 DPI)",
-          "⚡ Analyze 7-Protocol Multi-Vendor OT PCAP (L7 DPI)",
+          "⚡ Demo OT PCAP Analiz Et",
+          "Analyze Demo OT PCAP",
         ),
         subtitle: t(
           "Modbus, S7comm, ENIP, OPC UA, BACnet, DNP3 ve PROFINET paketlerini sensör hattından geçir",
@@ -101,7 +102,7 @@ export function CommandPalette({
             return;
           }
           setStatusMsg(
-            t("7 protokollü PCAP analiz ediliyor…", "Analyzing 7-protocol OT PCAP…"),
+            t("Demo PCAP analiz ediliyor…", "Analyzing demo OT PCAP…"),
           );
           await api<SensorUploadAnalyzeResult>(
             `/sensors/${primarySensor.id}/analyze-upload`,
@@ -166,7 +167,7 @@ export function CommandPalette({
         id: "nav-dashboard",
         group: t("Ekranlar & Modüller", "Screens & Modules"),
         title: t("Genel Bakış & OT Komuta Merkezi", "Overview & OT Command Center"),
-        subtitle: t("Canlı SPAN osiloskopu, güvenlik kadranı ve Purdue özeti", "Live SPAN oscilloscope, posture gauge & Purdue summary"),
+        subtitle: t("Kayıtlı akış özeti, güvenlik kadranı ve Purdue özeti", "Recorded flow summary, posture gauge & Purdue summary"),
         monoMeta: "/",
         action: () => {
           onClose();
@@ -199,7 +200,7 @@ export function CommandPalette({
         id: "nav-risks",
         group: t("Ekranlar & Modüller", "Screens & Modules"),
         title: t("Olaylar, MITRE ATT&CK® ICS & CVE Kataloğu", "Events, MITRE ATT&CK® ICS & CVE Catalog"),
-        subtitle: t("6 deterministik risk kuralı ve ICS-CERT firmware zafiyet eşleştirme", "6 deterministic risk rules and ICS-CERT firmware CVE matching"),
+        subtitle: t("Deterministik risk kuralları ve ICS-CERT firmware zafiyet eşleştirme", "Deterministic risk rules and ICS-CERT firmware CVE matching"),
         monoMeta: "/risks",
         action: () => {
           onClose();
@@ -209,8 +210,8 @@ export function CommandPalette({
       {
         id: "nav-sensors",
         group: t("Ekranlar & Modüller", "Screens & Modules"),
-        title: t("Pasif Sensörler, Canlı Paket Akışı & L7 Hex Çözümleyici", "Passive Sensors, Live Packet Stream & L7 Hex Dissector"),
-        subtitle: t("PCAP sürükle-bırak analizi, durdurulabilir paket terminali ve Hex dökümü", "PCAP drag-and-drop analysis, live packet stream & Hex dump"),
+        title: t("Pasif Sensörler, Geçmiş Akışlar ve Protokol Referansı", "Passive Sensors, Historical Flows and Protocol Reference"),
+        subtitle: t("PCAP analizi ve eğitim amaçlı protokol şablonları", "PCAP analysis and educational protocol templates"),
         monoMeta: "/sensors",
         action: () => {
           onClose();
@@ -233,11 +234,11 @@ export function CommandPalette({
     const assetItems: CmdItem[] = assets.map((a) => ({
       id: `asset-${a.id}`,
       group: t("Keşfedilen OT Cihazları (PLC / HMI / SCADA)", "Discovered OT Devices (PLC / HMI / SCADA)"),
-      title: `${a.name || a.model || a.hostname || a.ip_address || "OT Node"} (${ASSET_TYPE_LABEL[a.asset_type]})`,
+      title: `${a.name || a.model || a.hostname || a.ip_address || "OT Node"} (${deviceTypeLabel(a.device_type ?? a.asset_type, t)})`,
       subtitle: `${a.vendor || t("Doğrulanmamış Üretici", "Unverified Vendor")} · ${(a.observed_protocols ?? []).join(", ").toUpperCase() || "PASİF"}`,
       monoMeta: `${a.ip_address ?? "—"} · ${a.mac_address ?? ""}`,
       badgeTone: a.is_verified ? "emerald" : "amber",
-      badgeText: a.is_verified ? t("Doğrulandı", "Verified") : t("Doğrulanmadı", "Unverified"),
+      badgeText: a.is_verified ? t("Envanter onaylı", "Inventory approved") : t("Envanter onay bekliyor", "Inventory pending"),
       action: () => {
         onClose();
         navigate(`/assets/${a.id}`);
@@ -288,26 +289,20 @@ export function CommandPalette({
     setActiveIndex(0);
   }, [query]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setActiveIndex((i) => (items.length > 0 ? (i + 1) % items.length : 0));
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setActiveIndex((i) => (items.length > 0 ? (i - 1 + items.length) % items.length : 0));
-      } else if (e.key === "Enter" && items[activeIndex]) {
-        e.preventDefault();
-        void items[activeIndex].action();
-      }
+  function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const offset = event.key === "ArrowDown" ? 1 : -1;
+      setActiveIndex((index) => items.length ? (index + offset + items.length) % items.length : 0);
+    } else if (event.key === "Enter" && items[activeIndex]) {
+      event.preventDefault();
+      void items[activeIndex].action();
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, items, activeIndex, onClose]);
+  }
+
+  useEffect(() => {
+    resultsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   if (!open) return null;
 
@@ -320,61 +315,29 @@ export function CommandPalette({
   });
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/70 p-4 pt-[9vh] backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("Hızlı Komut ve Arama Paleti", "Command & Search Palette")}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl overflow-hidden rounded-[10px] border border-[#CBD5E1] bg-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:border-[#2A364F] dark:bg-[#0F172A]"
-      >
-        {/* Üst Arama Girişi */}
-        <div className="flex items-center gap-3 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#1E293B]">
-          <svg
-            className="h-4 w-4 shrink-0 text-sky-500"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t(
-              "Komut çalıştır veya IP (10.0.0.9), MAC, PLC adı, Modbus, CVE ara…",
-              "Type a command or search IP (10.0.0.9), MAC, PLC name, Modbus, CVE…",
-            )}
-            className="w-full bg-transparent text-xs font-medium text-[#1C2434] placeholder:text-[#64748B] focus:outline-none dark:text-[#F8FAFC]"
-          />
-          <kbd className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#64748B] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#94A3B8]">
-            ESC
-          </kbd>
-        </div>
+    <Modal open={open} onClose={onClose} label={t("Komut paleti", "Command palette")} position="command">
+      <div className="flex items-center gap-2 border-b border-fg-border px-4 py-3">
+        <SearchInput label={t("Komut, cihaz veya bulgu ara", "Search commands, devices or findings")}
+          placeholder={t("Komut, cihaz veya bulgu ara", "Search commands, devices or findings")}
+          value={query} onChange={(event) => setQuery(event.currentTarget.value)}
+          onKeyDown={onSearchKeyDown} className="flex-1" />
+        <CloseButton label={t("Paleti kapat", "Close palette")} onClick={onClose} />
+      </div>
 
-        {statusMsg && (
-          <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 font-mono text-xs text-sky-400">
-            {statusMsg}
-          </div>
-        )}
+      {statusMsg && <Toast>{statusMsg}</Toast>}
+      {(assetsQuery.isError || risksQuery.isError || sensorsQuery.isError) && (
+        <div className="p-2"><ErrorBox error={assetsQuery.error || risksQuery.error || sensorsQuery.error} /></div>
+      )}
 
-        {/* Sonuç Listesi */}
-        <div className="max-h-[62vh] overflow-y-auto p-2">
+      <div ref={resultsRef} className="max-h-[62dvh] overflow-y-auto p-2">
           {items.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#64748B]">
+            <div className="py-10 text-center text-[13px] text-fg-secondary">
               {t("Eşleşen cihaz, risk veya komut bulunamadı.", "No matching devices, risks or commands found.")}
             </div>
           ) : (
             Array.from(grouped.entries()).map(([groupTitle, entries]) => (
               <div key={groupTitle} className="mb-3 last:mb-0">
-                <div className="px-2.5 py-1 font-mono text-[10px] font-bold tracking-wider text-[#64748B] uppercase">
+                <div className="px-2.5 py-1 text-xs font-semibold text-fg-muted">
                   {groupTitle}
                 </div>
                 <div className="space-y-0.5">
@@ -384,17 +347,19 @@ export function CommandPalette({
                       <button
                         key={item.id}
                         type="button"
+                        data-active={active}
+                        onFocus={() => setActiveIndex(globalIdx)}
                         onMouseEnter={() => setActiveIndex(globalIdx)}
                         onClick={() => void item.action()}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-[6px] px-3 py-2 text-left text-xs transition-colors ${
+                        className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-(--fg-radius) px-3 py-2 text-left text-[13px] transition-colors duration-(--fg-motion) ${
                           active
-                            ? "bg-[#2563EB]/15 text-[#1D4ED8] dark:bg-[#2563EB]/25 dark:text-white"
-                            : "text-[#1C2434] hover:bg-[#F8FAFC] dark:text-[#E2E8F0] dark:hover:bg-[#161F30]"
+                            ? "bg-fg-accent-soft text-fg-text"
+                            : "text-fg-text hover:bg-fg-hover"
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="truncate font-semibold">{item.title}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                          <div className="mt-0.5 truncate text-xs text-fg-secondary">
                             {item.subtitle}
                           </div>
                         </div>
@@ -403,7 +368,7 @@ export function CommandPalette({
                             <Badge tone={item.badgeTone ?? "teal"}>{item.badgeText}</Badge>
                           )}
                           {item.monoMeta && (
-                            <span className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#1C2434] tabular-nums dark:bg-[#1E293B] dark:text-sky-300">
+                            <span className="hidden rounded bg-fg-elevated px-2 py-0.5 font-mono text-[11px] text-fg-secondary tabular-nums sm:inline">
                               {item.monoMeta}
                             </span>
                           )}
@@ -417,18 +382,11 @@ export function CommandPalette({
           )}
         </div>
 
-        {/* Alt Kısayol Rehberi */}
-        <div className="flex items-center justify-between border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] text-[#64748B] dark:border-[#1E293B] dark:bg-[#0B0F19]">
-          <div className="flex items-center gap-3 font-mono text-[10px]">
-            <span>↑↓ {t("Seç", "Navigate")}</span>
-            <span>↵ {t("Çalıştır / Aç", "Execute / Open")}</span>
-            <span>ESC {t("Kapat", "Close")}</span>
-          </div>
-          <span className="font-mono text-[10px] text-sky-500">
-            FactoryGuard Command Palette · Ctrl+K
-          </span>
-        </div>
+      <div className="flex flex-wrap gap-3 border-t border-fg-border bg-fg-elevated px-4 py-2 text-xs text-fg-secondary">
+        <span>↑↓ {t("Seç", "Navigate")}</span>
+        <span>↵ {t("Aç", "Open")}</span>
+        <span>Esc {t("Kapat", "Close")}</span>
       </div>
-    </div>
+    </Modal>
   );
 }

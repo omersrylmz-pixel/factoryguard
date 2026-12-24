@@ -1,3 +1,5 @@
+import { ProtocolReference } from "../components/sensors/ProtocolReference";
+import { availabilityLabel, evidenceScopeLabel, filterHistoricalFlows, flowContributionSummary, observationLabel, operationalObservationLabel, provenanceLabel, sensorConnection, sensorCountNotes, sensorCounts, sensorDeliveryLabel, sensorOverallLabel, sensorSummary } from "../utils/telemetryStatus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useEffect,
@@ -7,8 +9,8 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
-import { Link } from "react-router";
-import { DecryptedText } from "../components/reactBits";
+import { Link, useSearchParams } from "react-router";
+import { TechnicalValue } from "../components/reactBits";
 import {
   Badge,
   Button,
@@ -32,10 +34,119 @@ import type {
   CommunicationGraph,
   Sensor,
   SensorDetail,
-  SensorEnrollResponse,
+  SensorPairingCode,
   SensorUploadAnalyzeResult,
   Site,
 } from "../types/api";
+
+type SourceProfile = NonNullable<Sensor["source_profile"]>;
+
+export function QueueReport({ sensor }: { sensor: Sensor }) {
+  const { t } = useLang();
+  const health = sensor.health;
+  const queue = sensor.last_queue_health;
+  const date = (value?: string | null) => value ? formatDate(value) : "—";
+  const stale = health ? health.measurement_freshness === "stale" : sensor.queue_health_status === "stale";
+  const percent = (value?: number | null) => value == null ? "—" : t(`%${value}`, `${value}%`);
+  const quantity = (value: number | null | undefined, unit: string) => value == null ? "—" : `${value} ${unit}`;
+  const storageLabels: Record<string, string> = {
+    available: t("Uygun", "Available"),
+    queue_capacity: t("Kuyruk sınırında", "Queue limit reached"),
+    disk_reserve: t("Disk rezervi sınırında", "Disk reserve reached"),
+    disk_full: t("Disk dolu", "Disk full"),
+    sqlite_write_error: t("SQLite yazma hatası", "SQLite write error"),
+    source_unavailable: t("Kaynak kullanılamıyor", "Source unavailable"),
+    source_io_error: t("Kaynak okuma hatası", "Source read error"),
+    source_record_invalid: t("Kaynak kaydı geçersiz", "Invalid source record"),
+  };
+  const reasonLabels: Record<string, string> = {
+    ...storageLabels,
+    delivery_identity: t("Teslim kimliği reddedildi", "Delivery identity rejected"),
+    delivery_quarantine: t("Reddedilen parti saklanıyor", "Rejected batch retained"),
+    delivery_retry: t("Teslim yeniden deneniyor", "Delivery is being retried"),
+    delivery_failed: t("Son teslim denemesi başarısız", "Last delivery attempt failed"),
+    queue_aged: t("Kuyruk yaş sınırında", "Queue reached its age threshold"),
+    queue_backlog: t("Bekleyen teslimler var", "Deliveries pending"),
+    coverage_gaps_detected: t("Kapsama boşluğu tespit edildi", "Coverage gap detected"),
+    event_time_future: t("Gelecek zamanlı olay kaydedildi", "Future-dated event recorded"),
+    source_evidence_incomplete: t("Kaynak kanıtı yetersiz", "Source evidence incomplete"),
+    delayed_source_events: t("Gecikmiş operasyonel kayıt alındı", "Delayed operational record received"),
+    queue_measurement_stale: t("Kuyruk ölçümü eski", "Queue report stale"),
+    last_contact_expired: t("Son temas bağlantı eşiğini aştı", "Last contact exceeded the connectivity threshold"),
+    first_contact_pending: t("İlk temas bekleniyor", "Awaiting first contact"),
+    sensor_disabled: t("Sensör devre dışı", "Sensor disabled"),
+    operational_observation_delayed: t("Son operasyonel gözlem eski", "Last operational observation is stale"),
+    operational_observation_missing: t("Henüz operasyonel gözlem yok", "No operational observation yet"),
+  };
+  const missingLabels: Record<string, string> = {
+    physical_capture: t("fiziksel yakalama", "physical capture"),
+    zeek_process: t("Zeek süreci", "Zeek process"),
+    nic_health: t("ağ arayüzü", "network interface"),
+    packet_loss: t("paket kaybı", "packet loss"),
+    clock_offset: t("saat sapması", "clock offset"),
+    authenticated_contact: t("doğrulanmış temas", "authenticated contact"),
+    operational_observation: t("operasyonel gözlem", "operational observation"),
+    delivery: t("teslim", "delivery"),
+    queue: t("kuyruk", "queue"),
+    queue_capacity: t("kuyruk kapasitesi", "queue capacity"),
+    storage: t("depolama", "storage"),
+    coverage: t("kapsama", "coverage"),
+    current_queue_report: t("güncel kuyruk bildirimi", "current queue report"),
+    data_quality: t("veri kalitesi", "data quality"),
+  };
+  const storageStopped = queue?.storage_status && ["queue_capacity", "disk_reserve", "disk_full", "sqlite_write_error"].includes(queue.storage_status);
+  const queueLabels = {
+    empty: t("Boş", "Empty"), backlog: t("Birikmiş", "Backlog"), aged: t("Yaş sınırında", "Aged"),
+    capacity: t("Kapasite sınırında", "At capacity"), unknown: t("Bilinmiyor", "Unknown"),
+  };
+  const coverageLabels = {
+    gaps_detected: t("Boşluk tespit edildi", "Gap detected"),
+    no_detected_gaps: t("Tespit edilen boşluk yok", "No detected gaps"),
+    unknown: t("Bilinmiyor", "Unknown"),
+  };
+  const qualityLabels = {
+    accepted: t("Son kaynak kanıtı kabul edildi", "Latest source evidence accepted"),
+    delayed: t("Gecikmiş kayıt", "Delayed record"), attention: t("İnceleme gerekli", "Review needed"),
+    unknown: t("Bilinmiyor", "Unknown"),
+  };
+  const fields = [
+    ...(health ? [
+      [t("Güncel kuyruk / depolama", "Current queue / storage"), `${queueLabels[health.queue.status]} / ${storageLabels[health.storage_status] ?? "—"}`],
+      [t("Veri kalitesi / kapsama", "Data quality / coverage"), `${qualityLabels[health.data_quality_status]} / ${coverageLabels[health.coverage_status]}`],
+    ] : []),
+    [t("Bekleyen parti / kayıt", "Pending batches / records"), `${queue?.pending_batches ?? "—"} / ${queue?.pending_records ?? "—"}`],
+    [t("Kuyruk boyutu / yaşı", "Queue size / age"), `${quantity(queue?.queue_bytes, "B")} / ${quantity(queue?.queue_age_seconds, "s")}`],
+    [t("En eski bekleyen olay / parti", "Oldest pending event / batch"), `${date(queue?.oldest_event_at)} / ${date(queue?.oldest_pending_at)}`],
+    [t("Bayt sınırı / kullanım", "Byte limit / usage"), `${quantity(queue?.max_queue_bytes, "B")} / ${percent(health?.queue.bytes_pct)}`],
+    [t("Parti sınırı / kullanım", "Batch limit / usage"), `${queue?.max_pending_batches ?? "—"} / ${percent(health?.queue.batches_pct)}`],
+    [t("Karantinadaki parti", "Quarantined batches"), queue?.quarantined_batches ?? "—"],
+    [t("Tespit edilen kapsama boşluğu", "Detected coverage gaps"), queue?.coverage_gap_count ?? "—"],
+    [t("Son bildirilen depolama durumu", "Last reported storage status"), storageLabels[queue?.storage_status ?? ""] ?? "—"],
+    [t("Tekrar durumu / sonraki deneme", "Retry status / next attempt"), `${queue?.retry_state ?? "—"} / ${date(queue?.next_attempt_at)}`],
+    [t("Son başarılı gönderim", "Last successful send"), date(health?.last_successful_delivery ?? queue?.last_successful_send_at)],
+    [t("Son gönderim hatası", "Last send failure"), `${date(health?.last_failed_delivery_attempt ?? queue?.last_failed_send_at)} · ${queue?.last_error_category ?? "—"}`],
+  ];
+  return <section className="border-b border-fg-border p-4 text-xs">
+    <h3 className="font-semibold">{health ? sensorOverallLabel(health.overall_status, t) : t("Sensör kuyruk raporu", "Sensor queue report")}</h3>
+    {health && <p className="mt-1">{availabilityLabel(health.connection_status, t)} · {operationalObservationLabel(health.observation_status, t)} · {sensorDeliveryLabel(health.delivery_status, t)}</p>}
+    {!!health?.active_reasons.length && <ul className="mt-2 list-inside list-disc">
+      {health.active_reasons.map(reason => <li key={reason.code}>{reasonLabels[reason.code] ?? reason.code}</li>)}
+    </ul>}
+    {!!health?.missing_measurements.length && <p className="mt-1 text-fg-muted">
+      {t("Ölçülmeyen veya yetersiz kanıt", "Unmeasured or insufficient evidence")} · {health.missing_measurements.map(key => missingLabels[key] ?? key).join(", ")}
+    </p>}
+    <p className="mt-1 text-fg-muted">
+      {stale ? t("Eski ölçüm · Güncel kuyruk bilinmiyor", "Stale reading · Current queue unknown")
+        : t("Son bildirilen ölçüm", "Last reported reading")} · {date(sensor.last_queue_health_at)}
+    </p>
+    {queue?.age_warning && <p>{t("Bildirilen kuyruk yaşı uyarı sınırında", "Reported queue age reached the warning threshold")}</p>}
+    {storageStopped && <p>{t("Son ölçümde yeni okuma durmuştu. Kaynak loglar erken silinirse kapsama boşluğu oluşabilir.",
+      "New collection was paused in the last report. Early source log removal can leave a coverage gap.")}</p>}
+    <dl className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
+      {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="break-words font-mono">{value}</dd></div>)}
+    </dl>
+  </section>;
+}
 
 const SUPPORTED_PROTOCOLS = [
   "MODBUS",
@@ -64,6 +175,9 @@ export default function SensorsPage() {
   const { activeOrg, canAdmin, canEditAssets } = useAuth();
   const { t } = useLang();
   const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const linkedFlow = params.get("flow");
+  const flowDetail = useRef<HTMLElement>(null);
 
   const sitesQuery = useQuery({
     queryKey: ["sites", activeOrg?.id],
@@ -88,30 +202,41 @@ export default function SensorsPage() {
     queryKey: ["sensor", activeOrg?.id, selectedSensorId],
     queryFn: () => api<SensorDetail>(`/sensors/${selectedSensorId}`),
     enabled: !!activeOrg && !!selectedSensorId,
+    refetchInterval: 15_000,
   });
 
   const [siteId, setSiteId] = useState("");
   const [name, setName] = useState("");
   const [version, setVersion] = useState("0.1.0");
-  const [enrolledToken, setEnrolledToken] = useState<{ name: string; token: string } | null>(null);
+  const [enrollProfile, setEnrollProfile] = useState<SourceProfile>("archive");
+  const [profileDraft, setProfileDraft] = useState<SourceProfile | null>(null);
+  const [pairingCode, setPairingCode] = useState<(SensorPairingCode & { organizationId: string }) | null>(null);
+  const orgRef = useRef(activeOrg?.id);
+  orgRef.current = activeOrg?.id;
+  const visibleCode = canAdmin && pairingCode?.organizationId === activeOrg?.id ? pairingCode : null;
+  useEffect(() => { setPairingCode(null); }, [activeOrg?.id, canAdmin]);
+  useEffect(() => {
+    if (!visibleCode) return;
+    const timeout = window.setTimeout(() => setPairingCode(null), Math.max(0, Date.parse(visibleCode.expires_at) - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [visibleCode]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // PCAP / Zeek log yükleme durumu
   const [uploadSensorId, setUploadSensorId] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadResult, setUploadResult] = useState<SensorUploadAnalyzeResult | null>(null);
-  const [inspectedEdgeId, setInspectedEdgeId] = useState<string | null>(null);
-  const [hexOpen, setHexOpen] = useState(true);
+  const [inspectedEdgeId, setInspectedEdgeId] = useState<string | null>(linkedFlow);
+  useEffect(() => { if (linkedFlow) setInspectedEdgeId(linkedFlow); }, [linkedFlow]);
+  const [visibleFlowCount, setVisibleFlowCount] = useState(10);
 
   // Örnek Senaryolar Açılır Menüsü (Örnek Yakalama Yükle ▾)
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const sampleMenuRef = useRef<HTMLDivElement>(null);
 
-  // Canlı Paket Akışı Terminali (Live Log Table — Pause / Resume & Protocol/IP Filter)
-  const [streamPaused, setStreamPaused] = useState(false);
+  // Geçmiş akış tablosu filtreleri
   const [streamProtoFilter, setStreamProtoFilter] = useState<string>("ALL");
   const [streamSearch, setStreamSearch] = useState("");
-  const [streamTick, setStreamTick] = useState(0);
 
   useEffect(() => {
     if (!sampleMenuOpen) return;
@@ -124,25 +249,69 @@ export default function SensorsPage() {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [sampleMenuOpen]);
 
-  useEffect(() => {
-    if (streamPaused) return;
-    const timer = window.setInterval(() => {
-      setStreamTick((tVal) => tVal + 1);
-    }, 1600);
-    return () => window.clearInterval(timer);
-  }, [streamPaused]);
-
   const enrollMut = useMutation({
-    mutationFn: (body: { site_id: string; name: string; version: string }) =>
-      api<SensorEnrollResponse>("/sensors/enroll", { method: "POST", body }),
+    mutationFn: (body: { site_id: string; name: string; version: string; source_profile: SourceProfile }) =>
+      api<Sensor>("/sensors/register", { method: "POST", body }),
     onSuccess: async (res) => {
       setName("");
-      setEnrolledToken({ name: res.name, token: res.sensor_token });
       setSelectedSensorId(res.id);
       setUploadSensorId(res.id);
       await qc.invalidateQueries({ queryKey: ["sensors", activeOrg?.id] });
     },
   });
+
+  const pairingMut = useMutation({
+    mutationFn: async ({ id, action, organizationId }: { id: string; action: "issue" | "cancel" | "revoke"; organizationId: string }) => {
+      if (action === "issue") {
+        const code = await api<SensorPairingCode>(`/sensors/${id}/pairing`, { method: "POST" });
+        if (orgRef.current === organizationId) setPairingCode({ ...code, organizationId });
+      } else {
+        await api(`/sensors/${id}/${action === "revoke" ? "revoke" : "pairing"}`, { method: action === "revoke" ? "POST" : "DELETE" });
+        setPairingCode(previous => previous?.sensor_id === id ? null : previous);
+      }
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["sensors", organizationId] }),
+        qc.invalidateQueries({ queryKey: ["sensor", organizationId, id] }),
+      ]);
+    },
+  });
+
+  function managePairing(id: string, action: "issue" | "cancel" | "revoke") {
+    if (!activeOrg) return;
+    if (action === "revoke" && !window.confirm(t("Sensör erişimi kalıcı olarak iptal edilsin mi?", "Permanently revoke this sensor's access?"))) return;
+    if (action === "issue") setPairingCode(null);
+    pairingMut.mutate({ id, action, organizationId: activeOrg.id });
+  }
+
+  const profileMut = useMutation({
+    mutationFn: ({ id, profile }: { id: string; profile: SourceProfile }) =>
+      api<Sensor>(`/sensors/${id}/source-profile`, { method: "PATCH", body: { source_profile: profile } }),
+    onSuccess: async () => {
+      setProfileDraft(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["sensors", activeOrg?.id] }),
+        qc.invalidateQueries({ queryKey: ["sensor", activeOrg?.id, selectedSensorId] }),
+      ]);
+    },
+  });
+
+  function profileLabel(profile: SourceProfile) {
+    return profile === "live_zeek" ? t("Canlı Zeek izleme", "Live Zeek watch") : t("Arşiv ve geçmiş aktarım", "Archive and historical import");
+  }
+
+  function sourceDecision(value: string) {
+    const labels: Record<string, string> = {
+      accepted_operational: t("Kayıtlı profille uyumlu", "Matches registered profile"),
+      historical: t("Geçmiş kaynak", "Historical source"),
+      demo: t("Demo kaynağı", "Demo source"),
+      profile_mismatch: t("Profil veya yöntem uyuşmadı", "Profile or method mismatch"),
+      future_event: t("Olay zamanı gelecekte", "Future event timestamp"),
+      event_timezone_missing: t("Olay saat dilimi eksik", "Event timezone missing"),
+      legacy_unconfirmed: t("Eski istemci · kaynak teyitsiz", "Legacy client · source unconfirmed"),
+      unknown_source: t("Kaynağı belirsiz", "Unknown source"),
+    };
+    return labels[value] ?? t("Kaynağı belirsiz", "Unknown source");
+  }
 
   const analyzeUploadMut = useMutation({
     mutationFn: (args: {
@@ -169,6 +338,7 @@ export default function SensorsPage() {
         qc.invalidateQueries({ queryKey: ["communications-graph", activeOrg?.id] }),
         qc.invalidateQueries({ queryKey: ["risks", activeOrg?.id] }),
         qc.invalidateQueries({ queryKey: ["report-summary", activeOrg?.id] }),
+        qc.invalidateQueries({ queryKey: ["fleet-overview", activeOrg?.id] }),
       ]);
     },
   });
@@ -178,7 +348,16 @@ export default function SensorsPage() {
   const edges = graphQuery.data?.edges ?? [];
   const effectiveSiteId = siteId || sites[0]?.id || "";
   const effectiveUploadSensorId = uploadSensorId || sensors[0]?.id || "";
-  const connectedCount = sensors.filter((s) => s.is_connected).length;
+  const sensorStatus = sensorSummary(sensorsQuery.data, sensorsQuery.isError, t);
+  const counts = sensorCounts(sensorsQuery.isError ? [] : sensors);
+  const healthNotes = sensorCountNotes(counts, t);
+  const historicalFlows = filterHistoricalFlows(edges, streamProtoFilter, streamSearch);
+  const inspected = historicalFlows.find(edge => edge.id === inspectedEdgeId);
+  useEffect(() => {
+    if (!linkedFlow || inspected?.id !== linkedFlow) return;
+    const frame = requestAnimationFrame(() => flowDetail.current?.scrollIntoView({ block: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [linkedFlow, inspected?.id]);
   const totalPacketsOrConns = edges.reduce((acc, e) => acc + e.connection_count, 0);
 
   // En Çok İletişim Kuran IP'ler ve Protokoller
@@ -210,6 +389,7 @@ export default function SensorsPage() {
       site_id: effectiveSiteId,
       name: name.trim(),
       version: version.trim() || "0.1.0",
+      source_profile: enrollProfile,
     });
   }
 
@@ -232,7 +412,7 @@ export default function SensorsPage() {
     e.preventDefault();
     if (!effectiveUploadSensorId) return;
     if (!selectedFile) {
-      // Dosya seçilmemişse varsayılan 7-protokollü DPI analizini tetikle
+      // Dosya seçilmemişse demo dosyasını analiz et
       handleSampleAnalyze("multi-ot-pcap");
       return;
     }
@@ -270,7 +450,7 @@ export default function SensorsPage() {
 
       {/* 1. Kompakt Tek Satırlık PCAP / Zeek Kontrol Paneli (Toolbar) */}
       {canEditAssets && sensors.length > 0 && (
-        <div className="rounded-md border border-zinc-200 bg-white p-3 dark:border-white/[0.08] dark:bg-[#111113]">
+        <div className="rounded-md border border-zinc-200 bg-white p-3 dark:border-white/[0.08] dark:bg-fg-surface">
           <form
             onSubmit={(e) => void handleFileUpload(e)}
             className="flex flex-col items-stretch gap-2.5 lg:flex-row lg:items-center"
@@ -302,7 +482,7 @@ export default function SensorsPage() {
                       )}
                 </span>
               </div>
-              <span className="shrink-0 rounded border border-zinc-300 bg-white px-2 py-1 font-mono text-[11px] font-medium text-zinc-700 dark:border-white/[0.1] dark:bg-[#111113] dark:text-zinc-300">
+              <span className="shrink-0 rounded border border-zinc-300 bg-white px-2 py-1 font-mono text-[11px] font-medium text-zinc-700 dark:border-white/[0.1] dark:bg-fg-surface dark:text-zinc-300">
                 {t("Dosya Seç", "Browse")}
               </span>
               <input
@@ -363,7 +543,7 @@ export default function SensorsPage() {
               </button>
 
               {sampleMenuOpen && (
-                <div className="absolute right-0 z-40 mt-1.5 w-72 rounded-md border border-zinc-200 bg-white p-1 shadow-xl dark:border-white/[0.1] dark:bg-[#111113]">
+                <div className="absolute right-0 z-40 mt-1.5 w-72 rounded-md border border-zinc-200 bg-white p-1 shadow-xl dark:border-white/[0.1] dark:bg-fg-surface">
                   <button
                     type="button"
                     onClick={() => handleSampleAnalyze("multi-ot-pcap")}
@@ -371,7 +551,7 @@ export default function SensorsPage() {
                   >
                     <div>
                       <div className="font-semibold">
-                        {t("7-Protokol Karma OT PCAP (DPI)", "7-Protocol Multi-Vendor OT PCAP (DPI)")}
+                        {t("Demo: Karma OT PCAP", "Demo: Multi-Protocol OT PCAP")}
                       </div>
                       <div className="font-mono text-[10px] text-zinc-400">
                         Modbus · S7 · ENIP · OPCUA · DNP3 · BACnet · PN
@@ -425,13 +605,12 @@ export default function SensorsPage() {
           {analyzeUploadMut.isPending && (
             <div className="mt-2.5 flex items-center justify-between rounded-md border border-white/[0.08] bg-[#18181B] px-3 py-2 font-mono text-[11px] text-zinc-300">
               <span className="inline-flex items-center gap-2">
-                <span className="h-2 w-2 animate-ping rounded-full bg-blue-500" />
+                <span className="h-2 w-2 animate-ping rounded-full bg-fg-muted" />
                 {t(
-                  "L7 DPI Hattı Çalışıyor: Çerçeve Çözümleme → 7-Protokol Ayrıştırma → Risk Motoru…",
-                  "L7 DPI Pipeline Running: Frame Decode → 7-Protocol Dissection → Risk Engine…",
+                  "L7 DPI Hattı Çalışıyor: Çerçeve Çözümleme → Protokol Sınıflandırması → Risk Motoru…",
+                  "L7 DPI Pipeline Running: Frame Decode → Protocol Classification → Risk Engine…",
                 )}
               </span>
-              <span className="text-zinc-500">1000BASE-TX · SPAN</span>
             </div>
           )}
 
@@ -463,12 +642,12 @@ export default function SensorsPage() {
                   </strong>
                 </span>
                 <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
-                  {t("Risk", "Risks")}:{" "}
+                  {t("Açık veya incelenen bulgu", "Open or investigating findings")} · {evidenceScopeLabel(uploadResult.observation_scope ?? "historical", t)}{" "}
                   <strong className="text-rose-400">{uploadResult.open_risks_total}</strong>
                 </span>
               </div>
               <div className="flex items-center gap-3 font-medium text-zinc-300">
-                <Link to="/assets" className="hover:text-white hover:underline">
+                <Link to={`/assets?scope=${uploadResult.observation_scope ?? "historical"}`} className="hover:text-white hover:underline">
                   {t("Envanter →", "Inventory →")}
                 </Link>
                 <Link to="/network" className="hover:text-white hover:underline">
@@ -483,423 +662,108 @@ export default function SensorsPage() {
         </div>
       )}
 
-      {/* 2. Gerçek "Live Log Table" — Tek Satırlık Yoğun Paket Akışı Tablosu (32px satır yüksekliği) */}
       <Card
-        title={t(
-          "Canlı Pasif Paket Akışı (Live SPAN Log Table)",
-          "Live Passive Packet Stream (Live SPAN Log Table)",
-        )}
+        title={t("Kayıtlı Akış Özeti", "Recorded Flow Summary")}
+        subtitle={t("Tüm kaynaklar · Son gözlem zamanına göre", "All sources · Ordered by last observation")}
         actions={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <input
-              type="search"
-              value={streamSearch}
-              onChange={(ev) => setStreamSearch(ev.target.value)}
+          <div className="flex flex-wrap items-center gap-2">
+            <Input type="search" value={streamSearch}
+              onChange={(event) => { setStreamSearch(event.target.value); setVisibleFlowCount(10); }}
               placeholder={t("IP / Port filtrele…", "Filter IP / Port…")}
-              aria-label={t("Canlı paket akışını filtrele", "Filter live packet stream")}
-              className="h-7 w-36 rounded border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:border-blue-500 focus:outline-none dark:border-white/[0.1] dark:bg-[#18181B] dark:text-zinc-200 dark:placeholder:text-zinc-500"
-            />
-            <div className="flex flex-wrap items-center gap-1">
-              {["ALL", ...SUPPORTED_PROTOCOLS].map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setStreamProtoFilter(p)}
-                  className={`cursor-pointer rounded px-2 py-0.5 font-mono text-[11px] font-medium transition ${
-                    streamProtoFilter === p
-                      ? "border border-white/[0.2] bg-zinc-800 text-white"
-                      : "border border-transparent text-zinc-400 hover:bg-[#18181B] hover:text-zinc-200"
-                  }`}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={edges.length === 0}
-              onClick={() => {
-                const q = streamSearch.trim().toLowerCase();
-                const snapshot = edges
-                  .filter((e) => {
-                    const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-                    if (streamProtoFilter !== "ALL" && proto !== streamProtoFilter) return false;
-                    if (!q) return true;
-                    return `${e.source_ip ?? ""} ${e.source_label} ${e.target_ip ?? ""} ${e.target_label} ${proto} ${e.target_port ?? ""}`
-                      .toLowerCase()
-                      .includes(q);
-                  })
-                  .map((e) => ({
-                    id: e.id,
-                    protocol: e.protocol,
-                    protocol_confidence: e.protocol_confidence,
-                    source_ip: e.source_ip,
-                    source_label: e.source_label,
-                    target_ip: e.target_ip,
-                    target_label: e.target_label,
-                    target_port: e.target_port,
-                    connection_count: e.connection_count,
-                    cross_zone: e.cross_zone,
-                    is_baseline_approved: e.is_baseline_approved,
-                    last_seen_at: e.last_seen_at,
-                  }));
-                downloadJsonFile("factoryguard-span-stream.json", {
-                  captured_at: new Date().toISOString(),
-                  filter_protocol: streamProtoFilter,
-                  filter_query: streamSearch || null,
-                  total_flows: snapshot.length,
-                  flows: snapshot,
-                });
-              }}
-            >
-              {t("↓ JSON", "↓ JSON")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setStreamPaused((v) => !v)}
-            >
-              {streamPaused
-                ? t("▶ Devam Et", "▶ Resume")
-                : t("⏸ Duraklat", "⏸ Pause")}
+              aria-label={t("Geçmiş akışları filtrele", "Filter historical flows")} />
+            <Select aria-label={t("Akış protokolü", "Flow protocol")} value={streamProtoFilter}
+              onChange={(event) => { setStreamProtoFilter(event.target.value); setVisibleFlowCount(10); }}>
+              <option value="ALL">{t("Tüm protokoller", "All protocols")}</option>
+              {SUPPORTED_PROTOCOLS.map(proto => <option key={proto}>{proto}</option>)}
+            </Select>
+            <Button size="sm" variant="secondary" disabled={graphQuery.isError || historicalFlows.length === 0}
+              onClick={() => downloadJsonFile("factoryguard-recorded-flows.json", {
+                exported_at: new Date().toISOString(),
+                scope: "all",
+                filter_protocol: streamProtoFilter,
+                filter_query: streamSearch || null,
+                total_flows: historicalFlows.length,
+                flows: historicalFlows.map((edge) => ({ ...edge, provenance: edge.provenance ?? "unknown" })),
+              })}>
+              {t("↓ Akış JSON", "↓ Export Flow JSON")}
             </Button>
           </div>
         }
         noPadding
       >
-        {/* Üst Durum Şeridi */}
-        <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 font-mono text-[11px] text-zinc-500 dark:border-white/[0.08] dark:bg-[#18181B]/60 dark:text-zinc-400">
-          <span className="inline-flex items-center gap-2">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                streamPaused ? "bg-amber-400" : "animate-pulse bg-emerald-400"
-              }`}
-            />
-            <span>
-              span0 (PROMISC · 0 TX) · FILTER:{" "}
-              <strong className="text-zinc-900 dark:text-zinc-200">{streamProtoFilter}</strong>
-              {" · "}
-              <span className="text-amber-500 dark:text-amber-400">
-                {t("AKIŞ ÖZETİ & L7 ŞABLON ÖNİZLEME", "FLOW SUMMARY & L7 TEMPLATE PREVIEW")}
-              </span>
-            </span>
-          </span>
-          <span className="tabular-nums">
-            {streamPaused ? t("DURAKLATILDI", "PAUSED") : t("OTO-DÖNGÜ", "AUTO-CYCLE")} ·{" "}
-            {edges.length} {t("akış", "flows")} · {totalPacketsOrConns} {t("oturum", "sessions")}
-          </span>
-        </div>
-
-        {/* Tek Satırlık Yoğun Log Tablosu: Zaman | Frame # | Protokol | Kaynak IP → Hedef IP | L7 Özeti | Hex ▾ */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left font-mono text-xs">
-            <thead className="border-b border-zinc-200 bg-zinc-50/50 text-[10.5px] font-semibold text-zinc-500 uppercase dark:border-zinc-800/80 dark:bg-[#111113] dark:text-zinc-400">
-              <tr className="h-8">
-                <th className="py-1.5 px-3 whitespace-nowrap">{t("Son Görülme", "Last Seen")}</th>
-                <th className="py-1.5 px-3 whitespace-nowrap">{t("Oturum", "Sessions")}</th>
-                <th className="py-1.5 px-3 whitespace-nowrap">{t("Protokol", "Protocol")}</th>
-                <th className="py-1.5 px-3 whitespace-nowrap">
-                  {t("Kaynak IP → Hedef IP", "Source IP → Target IP")}
-                </th>
-                <th className="w-full py-1.5 px-3">{t("L7 Özeti", "L7 Summary")}</th>
-                <th className="py-1.5 px-3 text-right whitespace-nowrap">Hex</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(() => {
-                const q = streamSearch.trim().toLowerCase();
-                const filteredEdges = edges.filter((e) => {
-                  const proto = e.protocol.replace(/\?+$/, "").toUpperCase();
-                  if (streamProtoFilter !== "ALL" && proto !== streamProtoFilter) return false;
-                  if (!q) return true;
-                  const hay = `${e.source_ip ?? ""} ${e.source_label} ${e.target_ip ?? ""} ${e.target_label} ${proto} ${e.target_port ?? ""}`.toLowerCase();
-                  return hay.includes(q);
-                });
-                if (filteredEdges.length === 0) {
-                  return (
-                    <tr>
-                      <td colSpan={6} className="py-6 text-center font-sans text-xs text-zinc-500">
-                        {t(
-                          "Seçilen protokol filtresinde aktif çerçeve yok.",
-                          "No active frames for selected protocol filter.",
-                        )}
+        {graphQuery.isError ? <div className="p-4"><ErrorBox error={graphQuery.error} /></div> : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left font-mono text-xs">
+                <thead className="border-b border-zinc-200 bg-zinc-50/50 text-[10.5px] font-semibold uppercase text-zinc-500 dark:border-zinc-800 dark:bg-fg-surface dark:text-zinc-400">
+                  <tr>
+                    <th className="px-3 py-2">{t("Son operasyonel gözlem", "Last operational observation")}</th>
+                    <th className="px-3 py-2">{t("Oturum", "Sessions")}</th>
+                    <th className="px-3 py-2">{t("Protokol", "Protocol")}</th>
+                    <th className="px-3 py-2">{t("Kaynak → Hedef", "Source → Destination")}</th>
+                    <th className="px-3 py-2">{t("Veri kaynağı", "Data source")}</th>
+                    <th className="px-3 py-2">{t("İnceleme", "Inspection")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historicalFlows.slice(0, visibleFlowCount).map(edge => (
+                    <tr key={edge.id} className="border-b border-zinc-200/70 dark:border-zinc-800/60">
+                      <td className="whitespace-nowrap px-3 py-1.5">{formatDate(edge.last_seen_at)}</td>
+                      <td className="px-3 py-1.5">{edge.connection_count}</td>
+                      <td className="px-3 py-1.5"><ProtocolBadge protocol={edge.protocol} confidence={edge.protocol_confidence ?? "none"} /></td>
+                      <td className="whitespace-nowrap px-3 py-1.5">
+                        {edge.source_ip ?? edge.source_label} → {edge.target_ip ?? edge.target_label}
+                        {edge.target_port == null ? "" : `:${edge.target_port}`}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-1.5">{provenanceLabel(edge.provenance, t)}</td>
+                      <td className="px-3 py-1.5">
+                        <Button size="sm" variant="secondary" aria-expanded={inspected?.id === edge.id}
+                          onClick={() => setInspectedEdgeId(inspected?.id === edge.id ? null : edge.id)}>
+                          {inspected?.id === edge.id ? t("Gizle", "Hide") : t("İncele", "Inspect")}
+                        </Button>
                       </td>
                     </tr>
-                  );
-                }
-                const rotated = filteredEdges.map(
-                  (_, idx) => filteredEdges[(idx + streamTick) % filteredEdges.length],
-                );
-                return rotated.slice(0, 10).map((e, idx) => {
-                  const p = e.protocol.replace(/\?+$/, "").toUpperCase();
-                  const port = e.target_port ?? 502;
-                  const payloadSummary =
-                    p === "MODBUS"
-                      ? "MBAP UnitID=1 · FC=0x03 Read Holding Registers (40001..40010) [Len=12]"
-                      : p === "S7COMM"
-                        ? "COTP DT Data · S7 Job (0x01) Read SZL / CPU Status [Rack=0 Slot=1]"
-                        : p === "ENIP"
-                          ? "CIP Service=0x4C Read Tag 'MainProgram.Line1_Conveyor_Speed'"
-                          : p === "OPCUA"
-                            ? "OPCUA Binary MSG · ReadRequest NodeId=ns=2;s=PressLine.Pressure"
-                            : p === "BACNET"
-                              ? "BVLC=0x81 Original-Unicast-NPDU · ReadProperty AnalogInput:1"
-                              : p === "DNP3"
-                                ? "DNP3 DataLink=0x0564 · App FC=0x01 Read Class 0/1/2 Integrity"
-                                : p === "PROFINET"
-                                  ? "PROFINET-RT FrameID=0x8000 Cyclic IO Data · Cycle=1.0ms"
-                                  : p === "IEC104"
-                                    ? "IEC 60870-5-104 APCI=0x68 · I-Format ASDU Type=45 Single Command"
-                                    : p === "MMS"
-                                      ? "IEC 61850 MMS over ISO-TSAP · Confirmed-Request Read LogicalNode"
-                                      : p === "MQTT"
-                                        ? "MQTT v3.1.1 PUBLISH · Topic='plant/line1/telemetry' QoS=1"
-                                        : p === "ETHERCAT"
-                                          ? "EtherCAT Datagram Type=0x1 · LRW Cyclic Drive Servo Sync [UDP:34980]"
-                                          : p === "HARTIP"
-                                            ? "HART-IP v1 PassThrough · Field Transmitter PV/Loop Current [Port:5094]"
-                                            : p === "FINS"
-                                              ? "Omron FINS Command · MRC=0x01 SRC=0x01 Memory Area Read [Port:9600]"
-                                              : p === "MELSEC"
-                                                ? "Mitsubishi MELSEC MC-3E · SubHeader=0x5000 Batch Read D-Reg [Port:5007]"
-                                                : p === "SRTP"
-                                                  ? "GE Fanuc SRTP Service Request · Read PLC System Memory [TCP:18245]"
-                                                  : p === "FOX"
-                                                    ? "Tridium Niagara Fox Hello · BMS Station Version/Host Sync [TCP:1911]"
-                                                    : p === "ADS"
-                                                      ? "Beckhoff ADS Read · AMS Port 851 IndexGroup=0x4020 PLC Symbol Read [TCP:48898]"
-                                                      : p === "CODESYS"
-                                                        ? "CODESYS V3 Block Driver · Magic=0x000117E8 Runtime Service Call [TCP:11740]"
-                                                        : p === "DELTAV"
-                                                          ? "Emerson DeltaV DCS · Magic=0xFACE Controller Module Sync [UDP:18507]"
-                                                          : p === "VNETIP"
-                                                            ? "Yokogawa CENTUM VP Vnet/IP · Header='VNIP' v1 Cyclic Control Bus [UDP:34378]"
-                                                            : `${p} Session Frame · Ack=1 · Win=64240`;
-                  const isSelected = (inspectedEdgeId ?? filteredEdges[0]?.id) === e.id;
-                  const timeStr = e.last_seen_at
-                    ? new Date(e.last_seen_at).toLocaleTimeString("tr-TR", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })
-                    : "—";
-
-                  return (
-                    <tr
-                      key={`${e.id}-${idx}`}
-                      onClick={() => {
-                        setInspectedEdgeId(e.id);
-                        setHexOpen(true);
-                      }}
-                      className={`h-8 cursor-pointer border-b border-zinc-200/70 transition-colors dark:border-zinc-800/60 ${
-                        isSelected
-                          ? "bg-zinc-100 dark:bg-[#18181B]"
-                          : "hover:bg-zinc-50 dark:hover:bg-[#16161A]"
-                      }`}
-                    >
-                      <td className="py-1.5 px-3 whitespace-nowrap text-zinc-500 tabular-nums dark:text-zinc-400">
-                        {timeStr}
-                      </td>
-                      <td className="py-1.5 px-3 whitespace-nowrap text-zinc-500 tabular-nums dark:text-zinc-400">
-                        {e.connection_count}x
-                      </td>
-                      <td className="py-1.5 px-3 whitespace-nowrap">
-                        <span className="rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                          {p}:{port}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-3 whitespace-nowrap tabular-nums">
-                        <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                          {e.source_ip ?? e.source_label}
-                        </span>
-                        <span className="mx-1.5 text-zinc-500">→</span>
-                        <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                          {e.target_ip ?? e.target_label}
-                        </span>
-                      </td>
-                      <td className="max-w-md truncate py-1.5 px-3 text-zinc-600 dark:text-zinc-300">
-                        {payloadSummary}
-                      </td>
-                      <td className="py-1.5 px-3 text-right whitespace-nowrap text-zinc-400">
-                        <button
-                          type="button"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            if (isSelected) {
-                              setHexOpen((v) => !v);
-                            } else {
-                              setInspectedEdgeId(e.id);
-                              setHexOpen(true);
-                            }
-                          }}
-                          className="cursor-pointer font-mono text-[11px] text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-                        >
-                          Hex {isSelected && hexOpen ? "▴" : "▾"}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                });
-              })()}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Seçili Satır İçin L7 Paket Çözümleyici & Hex/ASCII Çerçeve Dökümü */}
-        {hexOpen &&
-          (() => {
-            const inspected = edges.find((x) => x.id === inspectedEdgeId) ?? edges[0];
-            if (!inspected) return null;
-            const p = inspected.protocol.replace(/\?+$/, "").toUpperCase();
-            const port = inspected.target_port ?? 502;
-            const srcIp = inspected.source_ip ?? "10.10.20.99";
-            const dstIp = inspected.target_ip ?? "10.0.0.20";
-
-            const l7Dissection =
-              p === "MODBUS"
-                ? [
-                    "MBAP Header · Transaction ID: 0x01A4 (420) · Protocol ID: 0x0000 (Modbus TCP)",
-                    "Length: 6 bytes · Unit Identifier: 0x01 (Slave PLC #1)",
-                    "Function Code: 0x03 (Read Holding Registers) · Reference: 40001..40010",
-                  ]
-                : p === "S7COMM"
-                  ? [
-                      "TPKT Header · Version: 3 · Length: 31 bytes · ISO 8073 COTP DT Data (0xF0)",
-                      "S7 Communication · Protocol ID: 0x32 · ROSCTR: Job (0x01) · Read SZL",
-                    ]
-                  : p === "ENIP"
-                    ? [
-                        "EtherNet/IP Encapsulation · Command: SendRRData (0x006F)",
-                        "Common Industrial Protocol (CIP) · Service: 0x4C (Read Tag Service)",
-                      ]
-                    : p === "IEC104"
-                      ? [
-                          "IEC 60870-5-104 APCI · Start Byte: 0x68 · Port TCP/2404",
-                          "Control Field: I/S/U-Format Supervisory & Telecontrol ASDU Telemetry",
-                        ]
-                      : p === "MMS"
-                        ? [
-                            "TPKT (0x03 0x00) + COTP (ISO 8073) · ISO-TSAP Port TCP/102",
-                            "IEC 61850 MMS (ISO 9506) · Substation IED Confirmed-Request / Initiate PDU",
-                          ]
-                        : p === "MQTT"
-                          ? [
-                              "MQTT Fixed Header · Port TCP/1883 · IIoT Broker Telemetry Channel",
-                              "Packet Type: CONNECT / PUBLISH · Topic-Based Edge Sensor Stream",
-                            ]
-                          : p === "ETHERCAT"
-                            ? [
-                                "EtherCAT Frame Header · Type: 0x1 (ECAT Datagram) · Port UDP/34980",
-                                "Real-Time Motion/Drive Cyclic I/O Process Data Image",
-                              ]
-                            : p === "HARTIP"
-                              ? [
-                                  "HART-IP Header · Version: 1 · Port TCP/UDP 5094",
-                                  "Process Instrumentation Session / Pass-Through Field Transmitter Telemetry",
-                                ]
-                              : p === "FINS"
-                                ? [
-                                    "Omron FINS Frame · ICF=0x80 RSV=0x00 GCT=0x02 · Port UDP/TCP 9600",
-                                    "Factory Interface Network Service · Memory Area Read / Controller Status",
-                                  ]
-                                : p === "MELSEC"
-                                  ? [
-                                      "Mitsubishi MELSEC MC-3E Binary · Subheader: 0x5000 · Port TCP/UDP 5007",
-                                      "PLC Device Memory Batch Read/Write (D/M/X/Y Registers)",
-                                    ]
-                                  : p === "SRTP"
-                                    ? [
-                                        "GE Fanuc / Emerson SRTP Header · 56-Byte Control Frame · Port TCP/18245",
-                                        "Service Request Protocol · PLC Register & Program Status Telemetry",
-                                      ]
-                                    : p === "FOX"
-                                      ? [
-                                          "Tridium Niagara Fox ASCII Header · Port TCP/1911 & 4911",
-                                          "Building Management / SCADA Station Metadata & Point Sync",
-                                        ]
-                                      : p === "ADS"
-                                        ? [
-                                            "Beckhoff TwinCAT AMS/TCP Header · 32-Byte AMS Routing Frame · Port TCP/48898",
-                                            "ADS Command Set · Read/Write/ReadState/DeviceNotification (TwinCAT PLC Runtime)",
-                                          ]
-                                        : p === "CODESYS"
-                                          ? [
-                                              "CODESYS V3 Block Driver Header · Magic 0x000117E8 · Port TCP/11740",
-                                              "IEC 61131-3 Runtime · Online Login / Download / Variable Access Services",
-                                            ]
-                                          : p === "DELTAV"
-                                            ? [
-                                                "Emerson DeltaV DCS Control Bus Header · Magic 0xFACE · Port UDP/18507",
-                                                "Controller / ProPlus Engineering Station Module Sync & Control Write",
-                                              ]
-                                            : p === "VNETIP"
-                                              ? [
-                                                  "Yokogawa CENTUM VP Vnet/IP Frame · Header 'VNIP' v1 · Port UDP/34378",
-                                                  "Field Control Station (FCS) & Human Interface Station (HIS) Real-Time Control Bus",
-                                                ]
-                                              : [
-                                              `${p} Application Protocol Data Unit (APDU) · Port TCP/${port}`,
-                                              `Session Flow: ${srcIp} -> ${dstIp} (${inspected.connection_count} frames)`,
-                                              `Confidence: ${(inspected.protocol_confidence ?? "observed").toUpperCase()} · Cross-Zone: ${inspected.cross_zone ? "YES" : "NO"}`,
-                                            ];
-
-            const hexLines = [
-              `0000  00 1b 1b c4 09 a2 00 0e  8c 7a 31 10 08 00 45 00   ........ .z1...E.`,
-              `0010  00 4c 2b 19 40 00 40 06  7a c1 0a 0a 14 63 0a 00   .L+.@.@. z....c..`,
-              `0020  00 14 c4 32 01 f6 1b 82  44 a0 9e 11 04 50 18 01   ...2.... D....P..`,
-              `0030  f5 e4 3a 00 01 a4 00 00  00 06 01 03 00 00 00 0a   ..:..... ........`,
-            ];
-
-            return (
-              <div className="border-t border-zinc-200 bg-zinc-950 p-3.5 text-xs text-zinc-300 dark:border-white/[0.08] dark:bg-[#09090B]">
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                  <div className="space-y-1 rounded-md border border-white/[0.08] bg-[#111113] p-3 font-mono text-[11px] lg:col-span-7">
-                    <div className="text-zinc-400">
-                      ▸ Frame: 76 bytes on wire, interface <strong className="text-emerald-400">span0</strong> ·{" "}
-                      {srcIp} → {dstIp} ({p}:{port})
-                    </div>
-                    <div className="pt-0.5 font-semibold text-zinc-100">
-                      ▾ {p} Industrial Control Protocol Layer (L7 DPI)
-                    </div>
-                    <ul className="space-y-0.5 pl-4 text-emerald-400">
-                      {l7Dissection.map((line, i) => (
-                        <li key={i}>├─ {line}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="rounded-md border border-white/[0.08] bg-[#111113] p-3 font-mono text-[11px] leading-relaxed text-zinc-300 lg:col-span-5">
-                    <div className="mb-1.5 flex items-center justify-between border-b border-white/[0.06] pb-1 text-[10px] text-zinc-400">
-                      <span>
-                        {t(
-                          "REFERANS L7 ÇERÇEVE ŞABLONU (HAM PAYLOAD SAKLANMAZ)",
-                          "REFERENCE L7 FRAME TEMPLATE (NO RAW PAYLOAD STORED)",
-                        )}
-                      </span>
-                      <CopyButton
-                        value={hexLines.join("\n")}
-                        label={t("Şablon Hex dökümünü kopyala", "Copy template Hex dump")}
-                      />
-                    </div>
-                    <pre className="overflow-x-auto select-all">{hexLines.join("\n")}</pre>
-                  </div>
-                </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {historicalFlows.length === 0 && (
+              <div className="p-4"><Empty>{graphQuery.isLoading ? t("Yükleniyor…", "Loading…") : t("Bu kapsamda kayıtlı akış yok.", "No recorded flows in this scope.")}</Empty></div>
+            )}
+            {historicalFlows.length > visibleFlowCount && (
+              <div className="p-3">
+                <Button size="sm" variant="secondary" onClick={() => setVisibleFlowCount(count => count + 10)}>
+                  {t(`Daha fazla göster (${historicalFlows.length} akış)`, `Show more (${historicalFlows.length} flows)`)}
+                </Button>
               </div>
-            );
-          })()}
+            )}
+            {inspected && (
+              <section ref={flowDetail} aria-label={t("Kayıtlı akış ayrıntısı", "Recorded flow detail")} className="space-y-2 border-t border-zinc-200 p-4 text-xs dark:border-zinc-800">
+                <h3 className="font-semibold">{inspected.source_label} → {inspected.target_label}</h3>
+                <p><ProtocolBadge protocol={inspected.protocol} confidence={inspected.protocol_confidence ?? "none"} /> · {provenanceLabel(inspected.provenance, t)}</p>
+                <p>{t("İlk ve son gözlem", "First and last observation")} · {formatDate(inspected.first_seen_at)} → {formatDate(inspected.last_seen_at)}</p>
+                <p>{t("Oturum sayısı", "Session count")} · {inspected.connection_count}</p>
+                {inspected.contributions?.length ? <p>{flowContributionSummary(inspected.contributions, t)}</p> : null}
+                <p>{t("Paket içeriği saklanmaz.", "Packet contents are unavailable.")}</p>
+              </section>
+            )}
+          </>
+        )}
       </Card>
+
+      <ProtocolReference protocols={SUPPORTED_PROTOCOLS} />
 
       {/* 3. Kompakt KPI Özeti */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label={t("Kayıtlı Pasif Sensör", "Registered Passive Sensors")}
-          value={sensors.length}
-          hint={t(`${sites.length} fabrika lokasyonunda`, `Across ${sites.length} site locations`)}
+          animateValue={false}
+          value={sensorsQuery.isSuccess ? sensors.length : "—"}
+          hint={[healthNotes, sensorStatus.observations].filter(Boolean).join(" · ")}
           tone="teal"
           badge={{
-            text: t(`${connectedCount} Çevrimiçi`, `${connectedCount} Online`),
-            tone: connectedCount > 0 ? "emerald" : "amber",
+            text: sensorStatus.availability,
+            tone: counts.requires_attention || counts.offline ? "amber" : counts.online && counts.online === counts.total ? "emerald" : "slate",
           }}
         />
         <StatCard
@@ -924,43 +788,27 @@ export default function SensorsPage() {
         />
       </div>
 
-      {/* Yeni Sensör Token Uyarısı & 7/24 Sürekli İzleme Servisi (sensor.cli watch) */}
-      {enrolledToken && (
-        <div className="space-y-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+      {visibleCode && (
+        <div className="space-y-2.5 rounded-md border border-fg-border p-4 text-sm">
           <div className="flex items-center justify-between">
             <span className="font-semibold">
-              {t(
-                `"${enrolledToken.name}" sensörü kaydedildi — API Anahtarını ve 7/24 Daemon Komutunu Kopyalayın`,
-                `Sensor "${enrolledToken.name}" enrolled — Copy API Token & 24/7 Daemon Command`,
-              )}
+              {t("Tek kullanımlık eşleştirme kodu", "One-time pairing code")}
             </span>
             <button
               type="button"
               className="text-xs font-medium text-amber-300 hover:underline"
-              onClick={() => setEnrolledToken(null)}
+              onClick={() => setPairingCode(null)}
             >
               {t("Kapat", "Dismiss")}
             </button>
           </div>
-          <pre className="overflow-x-auto rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-2 font-mono text-xs text-zinc-100 select-all">
-            {enrolledToken.token}
+          <pre className="overflow-x-auto rounded-md border border-white/[0.08] bg-fg-bg px-3 py-2 font-mono text-xs text-zinc-100 select-all">
+            {visibleCode.pairing_code}
           </pre>
-          <div className="rounded-md border border-white/[0.08] bg-[#111113] p-2.5 font-mono text-[11px] text-emerald-400">
-            <div className="mb-1 flex items-center justify-between text-[10px] text-zinc-400">
-              <span>
-                {t(
-                  "7/24 SÜREKLİ ZEEK / PCAP SPOOL İZLEME SERVİSİ (systemd uyumlu)",
-                  "24/7 CONTINUOUS ZEEK / PCAP SPOOL WATCH DAEMON (systemd ready)",
-                )}
-              </span>
-              <CopyButton
-                value={`FG_SENSOR_TOKEN="${enrolledToken.token}" python -m sensor.cli watch --logs /var/log/zeek/current --pcap-spool /var/spool/factoryguard/pcap --sensor-id ${selectedSensorId ?? "<SENSOR_ID>"} --api-url ${window.location.origin} --interval 15`}
-                label={t("Daemon komutunu kopyala", "Copy daemon command")}
-              />
-            </div>
-            <pre className="overflow-x-auto select-all">
-              {`FG_SENSOR_TOKEN="${enrolledToken.token}" python -m sensor.cli watch --logs /var/log/zeek/current --pcap-spool /var/spool/factoryguard/pcap --sensor-id ${selectedSensorId ?? "<SENSOR_ID>"} --api-url ${window.location.origin} --interval 15`}
-            </pre>
+          <p>{t("Kodu sensörün pair komutundaki gizli isteme girin. Son geçerlilik", "Enter the code at the sensor's hidden pair prompt. Expires")} · {formatDate(visibleCode.expires_at)}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="break-all">{visibleCode.sensor_id}</code>
+            <CopyButton value={visibleCode.sensor_id} label={t("Sensör kimliğini kopyala", "Copy sensor ID")} />
           </div>
         </div>
       )}
@@ -970,7 +818,7 @@ export default function SensorsPage() {
         title={t(`Kayıtlı Pasif Sensörler (${sensors.length})`, `Registered Passive Sensors (${sensors.length})`)}
         noPadding
       >
-        {sensorsQuery.isLoading ? (
+        {sensorsQuery.isError ? <div className="p-5"><ErrorBox error={sensorsQuery.error} /></div> : sensorsQuery.isLoading ? (
           <div className="p-5">
             <Empty>{t("Yükleniyor…", "Loading…")}</Empty>
           </div>
@@ -981,13 +829,15 @@ export default function SensorsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+              <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                 <tr>
                   <th className="px-4 py-2.5">{t("Sensör Adı", "Sensor Name")}</th>
                   <th className="px-4 py-2.5">{t("Fabrika", "Site")}</th>
                   <th className="px-4 py-2.5">{t("Durum", "Status")}</th>
                   <th className="px-4 py-2.5">{t("Sürüm", "Version")}</th>
-                  <th className="px-4 py-2.5">{t("Son Telemetri", "Last Telemetry")}</th>
+                  <th className="px-4 py-2.5">{t("Son temas / heartbeat", "Last contact / heartbeat")}</th>
+                  <th className="px-4 py-2.5">{t("Son başarılı alım", "Last successful ingestion")}</th>
+                  <th className="px-4 py-2.5">{t("Son gözlem", "Last observation")}</th>
                   <th className="px-4 py-2.5">{t("SHA-256 Parmak İzi", "SHA-256 Fingerprint")}</th>
                   <th className="px-4 py-2.5 text-right">{t("İşlemler", "Actions")}</th>
                 </tr>
@@ -996,25 +846,44 @@ export default function SensorsPage() {
                 {sensors.map((s) => {
                   const site = sites.find((st) => st.id === s.site_id);
                   return (
-                    <tr key={s.id} className="hover:bg-[#F8FAFC]">
-                      <td className="px-4 py-2.5 font-semibold text-[#1C2434]">{s.name}</td>
+                    <tr key={s.id} className="hover:bg-fg-elevated">
+                      <td className="px-4 py-2.5 font-semibold text-fg-text">{s.name}</td>
                       <td className="px-4 py-2.5 text-slate-600">{site?.name ?? "—"}</td>
                       <td className="px-4 py-2.5">
-                        <Badge tone={s.is_connected ? "emerald" : "slate"} dot>
-                          {s.is_connected ? t("1G · Çevrimiçi", "1G · Online") : t("Beklemede", "Standby")}
+                        <Badge tone={s.health?.requires_attention ? "amber" : sensorConnection(s) === "online" ? "emerald" : "slate"} dot>
+                          {availabilityLabel(sensorConnection(s), t)}
                         </Badge>
+                        {s.health && <div>{sensorOverallLabel(s.health.overall_status, t)}</div>}
                       </td>
                       <td className="px-4 py-2.5 font-mono text-slate-600">v{s.version}</td>
                       <td className="px-4 py-2.5 font-mono whitespace-nowrap text-slate-500">
-                        {s.last_seen_at ? formatDate(s.last_seen_at) : t("Henüz veri yok", "No telemetry yet")}
+                        {s.last_contact_at ? formatDate(s.last_contact_at) : "—"}
+                        <div>{s.last_heartbeat_at ? formatDate(s.last_heartbeat_at) : "—"}</div>
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        {s.last_ingested_at ? formatDate(s.last_ingested_at) : "—"}
+                        {s.last_ingestion_source && <div>{provenanceLabel(s.last_ingestion_source, t)}</div>}
+                        {s.source_profile && <div>{profileLabel(s.source_profile)}</div>}
+                        {s.last_ingest_integrity?.groups?.filter(group => group.stored > 0).map(group =>
+                          <div key={group.decision + group.time_quality}>{sourceDecision(group.decision)}
+                            {group.time_quality === "delayed" && group.scope === "sensor" ? " · " + t("Gecikmiş kayıt", "Delayed record") : ""}
+                            {group.time_quality === "future" && group.decision !== "future_event" ? " · " + t("Olay zamanı gelecekte", "Future event timestamp") : ""}
+                          </div>)}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        {s.last_operational_observation_at ? formatDate(s.last_operational_observation_at) : "—"}
+                        <div>{s.health ? operationalObservationLabel(s.health.observation_status, t) : observationLabel(s.observation_status, t)}</div>
+                        {s.last_historical_observation_at && (
+                          <div>{t("Son geçmiş kayıt", "Latest historical capture")} · {formatDate(s.last_historical_observation_at)}</div>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 font-mono text-slate-500">
                         <div className="inline-flex items-center gap-1.5" title={s.credential_fingerprint}>
-                          <DecryptedText text={`${s.credential_fingerprint.slice(0, 14)}…`} />
+                          <TechnicalValue text={`${s.credential_fingerprint.slice(0, 14)}…`} />
                           <button
                             type="button"
                             onClick={() => handleCopyFingerprint(s.id, s.credential_fingerprint)}
-                            className="cursor-pointer rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-[#1C2434] hover:border-white/[0.2]"
+                            className="cursor-pointer rounded border border-fg-border bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-fg-text hover:border-white/[0.2]"
                           >
                             {copiedId === s.id ? t("Kopyalandı", "Copied") : t("Kopyala", "Copy")}
                           </button>
@@ -1024,9 +893,10 @@ export default function SensorsPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() =>
-                            setSelectedSensorId(selectedSensorId === s.id ? null : s.id)
-                          }
+                          onClick={() => {
+                            setProfileDraft(null);
+                            setSelectedSensorId(selectedSensorId === s.id ? null : s.id);
+                          }}
                         >
                           {selectedSensorId === s.id
                             ? t("Gizle", "Hide")
@@ -1050,6 +920,51 @@ export default function SensorsPage() {
           )}
           noPadding
         >
+          {detailQuery.isError
+            ? <div className="border-b border-fg-border p-4"><ErrorBox error={detailQuery.error} /></div>
+            : <QueueReport sensor={detailQuery.data} />}
+          {detailQuery.data.installation && <div className="border-b border-fg-border p-4 text-xs">
+            {{
+              legacy: t("Eski kimlik", "Legacy credential"),
+              registered: t("Kayıt oluşturuldu", "Registration created"),
+              awaiting_pairing: t("Eşleştirme bekleniyor", "Awaiting pairing"),
+              paired: t("Eşleştirildi", "Paired"),
+              revoked: t("Erişim iptal edildi", "Access revoked"),
+            }[detailQuery.data.installation.pairing_status]} · {detailQuery.data.installation.delivery_status === "received"
+              ? t("İlk teslim gerçekleşti", "First delivery received")
+              : t("İlk teslim bekleniyor", "Awaiting first delivery")}
+            {detailQuery.data.installation.observation_status !== "not_applicable" && <> · {detailQuery.data.installation.observation_status === "accepted"
+              ? t("Operasyonel gözlem kabul edildi", "Operational observation accepted")
+              : t("Operasyonel gözlem bekleniyor", "Awaiting operational observation")}</>}
+          </div>}
+          {canAdmin && detailQuery.data.status !== "revoked" && <div className="flex flex-wrap gap-2 border-b border-fg-border p-4">
+            <Button variant="secondary" disabled={pairingMut.isPending} onClick={() => managePairing(selectedSensorId, "issue")}>
+              {detailQuery.data.installation?.pairing_status === "paired" || detailQuery.data.installation?.pairing_status === "legacy"
+                ? t("Yenileme kodu oluştur", "Issue rotation code") : t("Eşleştirme kodu oluştur", "Issue pairing code")}
+            </Button>
+            <Button variant="secondary" disabled={pairingMut.isPending} onClick={() => managePairing(selectedSensorId, "cancel")}>
+              {t("Kodu iptal et", "Cancel pairing code")}
+            </Button>
+            <Button variant="secondary" disabled={pairingMut.isPending} onClick={() => managePairing(selectedSensorId, "revoke")}>
+              {t("Sensör erişimini iptal et", "Revoke sensor access")}
+            </Button>
+            <ErrorBox error={pairingMut.error} />
+          </div>}
+          {canAdmin && detailQuery.data.status !== "revoked" && detailQuery.data.source_profile && <form className="flex flex-wrap items-end gap-3 border-b border-fg-border p-4"
+            onSubmit={event => {
+              event.preventDefault();
+              if (profileDraft && selectedSensorId) profileMut.mutate({ id: selectedSensorId, profile: profileDraft });
+            }}>
+            <Field label={t("Kayıtlı kaynak profili", "Registered source profile")}>
+              <Select value={profileDraft ?? detailQuery.data.source_profile} onChange={event => setProfileDraft(event.target.value as SourceProfile)}>
+                {(["archive", "live_zeek"] as const).map(profile => <option key={profile} value={profile}>{profileLabel(profile)}</option>)}
+              </Select>
+            </Field>
+            <Button type="submit" variant="secondary" disabled={!profileDraft || profileDraft === detailQuery.data.source_profile || profileMut.isPending}>
+              {t("Profili kaydet", "Save profile")}
+            </Button>
+            <ErrorBox error={profileMut.error} />
+          </form>}
           {detailQuery.data.recent_runs.length === 0 ? (
             <div className="p-5">
               <Empty>
@@ -1062,7 +977,7 @@ export default function SensorsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-2.5">{t("Başlangıç Zamanı", "Start Time")}</th>
                     <th className="px-4 py-2.5">{t("Tamamlanma Zamanı", "End Time")}</th>
@@ -1072,7 +987,7 @@ export default function SensorsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {detailQuery.data.recent_runs.map((r) => (
-                    <tr key={r.id} className="hover:bg-[#F8FAFC]">
+                    <tr key={r.id} className="hover:bg-fg-elevated">
                       <td className="px-4 py-2 font-mono text-slate-600">
                         {formatDate(r.started_at)}
                       </td>
@@ -1084,7 +999,7 @@ export default function SensorsPage() {
                           {r.status}
                         </Badge>
                       </td>
-                      <td className="px-4 py-2 text-right font-mono font-bold text-[#1C2434]">
+                      <td className="px-4 py-2 text-right font-mono font-bold text-fg-text">
                         {r.devices_seen}
                       </td>
                     </tr>
@@ -1109,7 +1024,7 @@ export default function SensorsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-2.5">{t("IP & Cihaz Adı", "IP & Device Name")}</th>
                     <th className="px-4 py-2.5 text-right">{t("Aktif Akış", "Active Flows")}</th>
@@ -1118,11 +1033,11 @@ export default function SensorsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {topIps.map((item) => (
-                    <tr key={item.id} className="hover:bg-[#F8FAFC]">
+                    <tr key={item.id} className="hover:bg-fg-elevated">
                       <td className="px-4 py-2">
                         <Link
                           to={`/assets/${item.id}`}
-                          className="font-mono font-bold text-[#1C2434] hover:underline"
+                          className="font-mono font-bold text-fg-text hover:underline"
                         >
                           {item.ip}
                         </Link>
@@ -1133,7 +1048,7 @@ export default function SensorsPage() {
                       <td className="px-4 py-2 text-right font-mono text-slate-700">
                         {item.flows}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono font-bold text-[#1C2434]">
+                      <td className="px-4 py-2 text-right font-mono font-bold text-fg-text">
                         {item.conns}
                       </td>
                     </tr>
@@ -1155,7 +1070,7 @@ export default function SensorsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F7F9FC] text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                <thead className="border-b border-fg-border bg-fg-elevated text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   <tr>
                     <th className="px-4 py-2.5">{t("Protokol", "Protocol")}</th>
                     <th className="px-4 py-2.5 text-right">{t("Akış Sayısı", "Flow Count")}</th>
@@ -1164,14 +1079,14 @@ export default function SensorsPage() {
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {topProtos.map((p) => (
-                    <tr key={p.proto} className="hover:bg-[#F8FAFC]">
+                    <tr key={p.proto} className="hover:bg-fg-elevated">
                       <td className="px-4 py-2">
                         <ProtocolBadge protocol={p.proto} />
                       </td>
                       <td className="px-4 py-2 text-right font-mono text-slate-700">
                         {p.flows}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono font-bold text-[#1C2434]">
+                      <td className="px-4 py-2 text-right font-mono font-bold text-fg-text">
                         {p.conns}
                       </td>
                     </tr>
@@ -1218,6 +1133,11 @@ export default function SensorsPage() {
                   value={version}
                   onChange={(e) => setVersion(e.target.value)}
                 />
+              </Field>
+              <Field label={t("Kayıtlı kaynak profili", "Registered source profile")}>
+                <Select value={enrollProfile} onChange={event => setEnrollProfile(event.target.value as SourceProfile)}>
+                  {(["archive", "live_zeek"] as const).map(profile => <option key={profile} value={profile}>{profileLabel(profile)}</option>)}
+                </Select>
               </Field>
               <div className="flex items-end">
                 <Button

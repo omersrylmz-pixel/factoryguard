@@ -104,10 +104,9 @@ def test_five_rules_scoring_dedup_and_audit(client, stage4_env, db):
     v_res = client.post(
         "/api/v1/vulnerabilities/catalog",
         json={
-            "cve_id": "CVE-2024-99999",
-            "cpe": "cpe:2.3:o:siemens:simatic_s7_1500_firmware:2.9.2:*:*:*:*:*:*:*",
-            "vendor": "Siemens",
-            "product": "S7-1500",
+            "cve_id": "FG-TEST-EXACT",
+            "vendor": "Fixture Lab",
+            "product": "Test Controller",
             "version_exact": "V2.9.2",
             "cvss": 9.8,
             "description": "Örnek kritik PLC firmware güvenlik açığı.",
@@ -122,7 +121,7 @@ def test_five_rules_scoring_dedup_and_audit(client, stage4_env, db):
     # Eksik firmware ile KNOWN_VULNERABILITY oluşmamalı (Bölüm 4.5 & 17.5)
     client.patch(
         f"/api/v1/assets/{plc['id']}",
-        json={"vendor": "Siemens", "model": "S7-1500"},
+        json={"vendor": "Fixture Lab", "model": "Test Controller"},
         headers=h,
     )
     rules_now = {r["rule_key"] for r in client.get("/api/v1/risks", headers=h).json()["items"]}
@@ -131,7 +130,7 @@ def test_five_rules_scoring_dedup_and_audit(client, stage4_env, db):
     # Tam sürüm kanıtı (`V2.9.2`) girildiğinde KNOWN_VULNERABILITY oluşmalı
     client.patch(
         f"/api/v1/assets/{plc['id']}",
-        json={"firmware_version": "V2.9.2", "criticality": "critical"},
+        json={"firmware_version": "V2.9.2", "criticality": "critical", "verify_fields": ["vendor", "model", "firmware_version"]},
         headers=h,
     )
     risks = client.get("/api/v1/risks", headers=h).json()["items"]
@@ -214,7 +213,8 @@ def test_verifying_asset_auto_resolves_new_and_unknown_ot_risks(client, stage4_e
     # Kullanıcı cihazı doğrulayıp tür ve üretici girdiğinde bu iki bulgu otomatik olarak 'resolved' olmalı
     client.patch(
         f"/api/v1/assets/{asset['id']}",
-        json={"asset_type": "plc", "vendor": "Schneider Electric", "is_verified": True},
+        json={"device_type": "plc", "vendor": "Schneider Electric", "is_verified": True,
+              "verify_fields": ["device_type", "vendor"]},
         headers=h,
     )
     open_after = client.get(f"/api/v1/risks?asset_id={asset['id']}&status=open", headers=h).json()["items"]
